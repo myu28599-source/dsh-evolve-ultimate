@@ -64,7 +64,7 @@ npm test        # 175 项全过；install 只需要可选依赖 @node-rs/jieba
 | 「把这个沉淀成技能」 | `evolve_skill_save` 生成中/高危提案 → 原生弹窗批准 → 技能 v1 落库、不可变版本、可切指针回滚 |
 | 「撤销刚才那次改动」 | `/evolve rollback 1` 或面板「撤销最近变更」→ 同一套 Host 回滚函数 + 审计留痕 |
 
-![dsh-evolve-ultimate 闭环概览](docs/images/hero-banner.svg)
+![dsh-evolve-ultimate 闭环概览](docs/images/hero-banner.png)
 
 ## 🌱 自维持闭环的五条承诺
 
@@ -80,7 +80,7 @@ npm test        # 175 项全过；install 只需要可选依赖 @node-rs/jieba
 
 > 我的记忆、我的技能、我的改动记录——这些东西构成了我这个 Agent 的「经验层」，它存在，经验就不会丢。
 
-![记忆与技能的闭环](docs/images/loop-flow.svg)
+![记忆与技能的闭环](docs/images/loop-flow.png)
 
 ## ✨ 核心亮点
 
@@ -105,7 +105,7 @@ npm test        # 175 项全过；install 只需要可选依赖 @node-rs/jieba
 | 🔄 **同步层** | [`src/sync.js`](src/sync.js) | 多设备文件同步 | 本地目录 / git 工作树两种后端，按行合并、显式解冲突 |
 | 🖥️ **面板层** | [`src/panel.js`](src/panel.js) · [`client.js`](client.js) | 图形设置页 | 三条路由挂在同一套 Host 裁决函数上，不是第二套审批 |
 
-![技能版本与回滚](docs/images/skill-versioning.svg)
+![技能版本与回滚](docs/images/skill-versioning.png)
 
 ## 🚫 它不是什么
 
@@ -132,7 +132,7 @@ DeepSeek Harness (cordis)
         设置 → Evolve  ·  插件详情  ·  /evolve  ·  输入框快捷按钮
 ```
 
-![架构分层](docs/images/architecture.svg)
+![架构分层](docs/images/architecture.png)
 
 **记忆只有一个真源**：`dataDir` 下的单个 SQLite 文件（+ WAL）。技能正文的权威副本同样在库里，`dataDir/skills/*.md` 只是默认关闭的可选镜像。面板、斜杠命令、原生弹窗三条入口最终都调用同一套 Host 函数。
 
@@ -175,7 +175,7 @@ DeepSeek Harness (cordis)
 | **插件页 → 配置区** | Plugins 里点开本插件的 bundle 详情 | 装完就地检查，不用切页面 |
 | **会话输入框下方 chips** | 对话页输入区下方一排「Evolve」小按钮 | 高频审批，两次点击完成 |
 
-![设置页六区块](docs/images/panel-settings.svg)
+![设置页六区块](docs/images/panel-settings.png)
 
 *按 `client.js` 的真实控件与文案重绘；图中数字、标题、路径均为示例假数据。*
 
@@ -194,7 +194,7 @@ DeepSeek Harness (cordis)
 
 会话里还有一排精简按钮——**点击只把命令填进草稿框，不直接执行**：
 
-![会话审批 chips](docs/images/panel-dock.svg)
+![会话审批 chips](docs/images/panel-dock.png)
 
 | Chip | 填入命令 | Chip | 填入命令 |
 |---|---|---|---|
@@ -224,7 +224,7 @@ DeepSeek Harness (cordis)
 | 写 | 模型 | `evolve_remember` 直接落记忆（过扫描）；技能与既有记忆变更只能提交提案 |
 | 裁 | 人 | 面板按钮 / 原生确认弹窗 / `/evolve` 编号队列；物理删除永远显式确认 |
 
-![审批闸门与风险分级](docs/images/approval-gates.svg)
+![审批闸门与风险分级](docs/images/approval-gates.png)
 
 写入前扫描覆盖控制面引用、指令劫持、凭据泄漏、内联远程执行；命中即拦并写审计行。模型写不了策略、提示词路由、配置或审计——`evolve_*` 工具面就是这么窄。
 

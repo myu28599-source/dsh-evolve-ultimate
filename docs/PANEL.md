@@ -13,7 +13,7 @@
 
 前两个入口渲染的是**同一个 React 组件**（`client.js` 的 `EvolveSettings`），读写走同一组 Host 路由。第三个是精简入口，只把命令填进草稿框。
 
-![设置页六区块](images/panel-settings.svg)
+![设置页六区块](images/panel-settings.png)
 
 *上图按 `client.js` 的真实控件与文案重绘；所有数字、标题、路径均为示例。*
 
@@ -32,7 +32,7 @@
 
 ## 会话 chips：只填草稿，不替你确认
 
-![会话审批 chips](images/panel-dock.svg)
+![会话审批 chips](images/panel-dock.png)
 
 | Chip | 填入草稿框的命令 |
 |---|---|

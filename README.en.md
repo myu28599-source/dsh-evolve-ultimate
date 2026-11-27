@@ -19,7 +19,7 @@
 
 </div>
 
-![Closed-loop overview](docs/images/hero-banner.svg)
+![Closed-loop overview](docs/images/hero-banner.png)
 
 **dsh-evolve-ultimate is a working self-maintenance layer for an Agent.** It writes project facts, pitfalls and decisions into one local SQLite database, brings relevant memories back on the *first turn* of the next session, and turns repeated work into skill drafts that only take effect after you approve them. What gets stored, changed or rejected is decided by deterministic rules; every change leaves an audit row and almost everything can be rolled back. It does not train a model, and it does not call a model for retrieval.
 
@@ -99,7 +99,7 @@ Keyboard users can type `/evolve` for the numbered queue, `/evolve 1` to approve
 
 Three entry points, one panel: **Settings → Evolve**, the bundle config area on the Plugins page, and the compact approval chips below the conversation composer.
 
-![Six sections of the settings panel](docs/images/panel-settings.svg)
+![Six sections of the settings panel](docs/images/panel-settings.png)
 
 *Redrawn from the real controls in `client.js`; every number, title and path in the image is sample data.*
 
@@ -116,7 +116,7 @@ The panel uses a **dark control-room palette**: gradient numbered circles, trans
 
 The composer chips **only fill the draft box** — they never send or approve on your behalf.
 
-![Approval chips](docs/images/panel-dock.svg)
+![Approval chips](docs/images/panel-dock.png)
 
 **Don't want that row?** Turn off 「会话审批按钮」 (`composer.dockEnabled`, on by default) in ⑤ Settings and save — the whole dock disappears. Approval still works through commands and the panel.
 
