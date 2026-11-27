@@ -1,6 +1,6 @@
 # Evolve
 
-跨会话记忆与技能自沉淀，带分级审批、审计与回滚。所有数据保存在本机 profile 目录下，不发出任何网络请求。
+跨会话记忆与技能自沉淀，带分级审批、审计与回滚。所有数据保存在本机单个 SQLite 文件中（默认 `~/.dsh-evolve-ultimate`，宿主提供 `DSH_PROFILE_DIR` 时在其下），不发出任何网络请求。
 
 ## 它做什么
 
@@ -35,4 +35,4 @@
 
 ## 隐私
 
-数据只写入 `$DSH_PROFILE_DIR/.dsh-evolve-ultimate`（或其配置的 `dataDir`）下的单个 SQLite 文件与 WAL；无遥测、无外部请求、无凭据读取。
+数据只写入 `${DSH_PROFILE_DIR}/.dsh-evolve-ultimate`（宿主未提供该变量时回落 `~/.dsh-evolve-ultimate`，或显式配置的 `dataDir`）下的单个 SQLite 文件与 WAL；无遥测、无外部请求、无凭据读取。

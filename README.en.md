@@ -1,0 +1,118 @@
+> **Language:** [中文](README.md) · English
+
+<div align="center">
+
+<img src="icon.svg" width="96" alt="dsh-evolve-ultimate" />
+
+# dsh-evolve-ultimate 🧬
+
+### Give your Agent a memory of the road it walked — and skills it grew itself
+
+![DSH](https://img.shields.io/badge/DSH-0.2.2--rc.5%20verified-4E9BF1) ![Tests](https://img.shields.io/badge/tests-172%20passing-brightgreen) ![Node](https://img.shields.io/badge/node-%3E%3D22.19-brightgreen) ![License](https://img.shields.io/badge/license-MIT-yellow.svg) ![Telemetry](https://img.shields.io/badge/telemetry-none-blue)
+
+**Persistent memory · self-deposited skills · tiered approval · full audit · instant rollback (v0.2.0)**
+
+> **Current version `0.2.0`** · verified on **DSH `0.2.2-rc.5`** (2026-11-27) · compatible with `>= 0.2.1-rc.2 < 0.3.0`.
+> **172 tests passing**: unit 138 / integration 27 / scenario 7.
+
+📖 **[Full design note](docs/ARCHITECTURE.md)** — data model, event hooks, configuration table, degradation matrix and implementation status.
+
+</div>
+
+**dsh-evolve-ultimate is a working self-maintenance layer for an Agent.** It writes project facts, pitfalls and decisions into one local SQLite database, brings relevant memories back on the *first turn* of the next session, and turns repeated work into skill drafts that only take effect after you approve them. What gets stored, changed or rejected is decided by deterministic rules; every change leaves an audit row and almost everything can be rolled back. It does not train a model, and it does not call a model for retrieval.
+
+> **Where do I start?** Open **Settings → Evolve** (or the bundle detail page) — the approval queue, skill versions, memory archive, parameter form and command sheet all live on one panel.
+
+## ⚠️ Upgrade note: the default data directory is not inside your profile
+
+`resolveDataDir()` uses `${env.DSH_PROFILE_DIR ?? home}/.dsh-evolve-ultimate`. The DSH host process does **not** set `DSH_PROFILE_DIR` (verified locally), so data lands in `~/.dsh-evolve-ultimate` by default, not in the profile directory.
+
+| What you want | What to do |
+|---|---|
+| Keep the default | Nothing — data stays under `~/.dsh-evolve-ultimate/` |
+| Move the profile and take all data with it | Set `dataDir: ${DSH_HOME}/profiles/desktop/.dsh-evolve-ultimate` in `cordis.patch.yml` (`~` also works) |
+| Sync between devices | `sync.enabled: true`, `sync.backend: dir`, `sync.path: <dir>`; the plugin only writes files — **no network, no git commands** |
+
+## ⚠️ Upgrade note: every proposal needs a human by default
+
+`approval.mode` defaults to `tiered` and `lowRiskAuto` defaults to **false** — skill drafts and memory updates/merges/archive/deletes are proposals first, never silent writes.
+
+| Config | Behavior |
+|---|---|
+| `lowRiskAuto: false` (default) | Even low-risk proposals ask; medium/high use the native dialog or numbered queue |
+| `lowRiskAuto: true` | Only low-risk proposals apply immediately |
+| `mode: all` / `mode: none` | Ask for everything / auto-apply everything except high-risk; **high risk is always manual** |
+
+⚠️ This does **not** mean memory cannot be written: `evolve_remember` writes a memory directly (after a threat scan) and does not enter the proposal queue. The gate covers skills and changes to existing memories.
+
+## ⚡ Three-command quick start
+
+```bash
+git clone https://github.com/myu28599-source/dsh-evolve-ultimate.git
+cd dsh-evolve-ultimate
+npm test        # 172 passing; npm install only needs optional @node-rs/jieba
+```
+
+> No model credentials and no network needed for these commands. Then in DSH: **Plugins → Add plugin → select the `dsh-evolve-ultimate` directory**, restart once. Defaults work; every key in `cordis.patch.yml` is optional.
+
+| You say | What actually happens |
+|---|---|
+| "Remember: our release window is Wednesday" | `evolve_remember` passes the threat scan → deduplicated write into SQLite → `memory.applied` audit row |
+| "What was the interface contract we agreed on?" | The next session injects a stable memory segment on turn one, or `evolve_recall` runs BM25 + bigram RRF |
+| "Deposit this as a skill" | `evolve_skill_save` raises a medium/high proposal → native dialog → immutable skill v1, pointer rollback available |
+| "Undo that change" | `/evolve rollback 1` or the panel's "undo last change" → the same Host rollback function, with audit |
+
+## 🌱 Five promises of the self-maintenance loop
+
+| Promise | Meaning | Implementation |
+|---|---|---|
+| ✦ **Remember** | Project facts are not lost | `evolve_remember` deduplicates into SQLite; stable first-turn injection (1200 chars default, 2400 hard cap) |
+| 🪤 **Grow** | Repeated work becomes a reusable skill | Repetition counters → skill draft → tiered approval → immutable versions |
+| 🚦 **Contain** | You decide what it learns | Medium/high use native confirmation; no open session falls back to the numbered queue; physical delete is always manual |
+| ↩️ **Revert** | Mistakes can be undone | Skill rollback flips a pointer; memories keep revisions; everything except physical delete is reversible |
+| 🔒 **Prove** | No silent network calls or config edits | One local SQLite file; runtime sources contain no `fetch`/`http(s)`/`net.connect`; the model write surface is memory + skills only |
+
+## ✨ Highlights
+
+- **🧠 No amnesia** — project-scoped cross-session memory, first-turn injection, stable content that does not churn the prompt cache.
+- **💸 Zero-token recall** — FTS5/BM25 + bigram inverted-index RRF, no model call; `@node-rs/jieba` is optional and degrades to bigram with a reason in `evolve_status`.
+- **🪤 Skills that accumulate** — repetition thresholds raise drafts; approved skills are immutable versions with pointer rollback.
+- **🚦 Tiered gates** — control-plane references, prompt hijacking, credential leakage and inline remote execution are scanned before writes; high-risk changes always ask.
+- **⏰ Two safety nets** — session-end reflection plus a 45-minute scheduler with a persistent, idempotent, pausable queue.
+- **🖥️ One graphical panel** — Settings → Evolve handles queue, skills, memories and parameters; saving writes back to `cordis.patch.yml` and restarts once.
+- **📊 Reproducible** — 172 tests plus an end-to-end check against installed artifacts in a real Electron host (`spike/verify-installed-host.mjs`).
+
+## 🧰 Tool surface (13 `evolve_*` tools)
+
+| Capability | Host tools |
+|---|---|
+| Write · recall · list · forget | `evolve_remember`, `evolve_recall` (`deep=true` for optional rerank), `evolve_memory_list`, `evolve_forget` |
+| Skills | `evolve_skill_save`, `evolve_skill_list`, `evolve_skill_read`, `evolve_skill_rollback` |
+| Proposals · review · status | `evolve_propose`, `evolve_review`, `evolve_status` |
+| Scheduler · sync | `evolve_scheduler`, `evolve_sync` |
+
+Keyboard users can type `/evolve` for the numbered queue, `/evolve 1` to approve, `/evolve reject 2` to reject, `/evolve rollback 1` to undo, `/evolve status` for a health snapshot, plus `scheduler` and `sync` subcommands.
+
+## 🖥️ The panel is not a second approval path
+
+| Route | Purpose |
+|---|---|
+| `GET /_dsh/evolve-ultimate/state` | One full snapshot: memories, skills, queue, projects, tokenizer, data dir, ledger, scheduler, sync |
+| `POST /_dsh/evolve-ultimate/action` | Approve / reject / rollback / scheduler / archive |
+| `POST /_dsh/evolve-ultimate/config` | Write one config row through the config editor via `cordis.patch.yml` |
+
+The panel, native dialog and slash commands all call the same Host decision functions.
+
+## 📚 Documentation map
+
+| Go to | For |
+|---|---|
+| [docs/ index](docs/README.md) | Document domains and every entry point |
+| [ARCHITECTURE](docs/ARCHITECTURE.md) | Capability matrix, DDL, hooks, full config list, degradation matrix, implementation status |
+| [DETAIL](docs/DETAIL.md) | Plugin Manager detail copy, usage and known limits |
+| [DELIVERY](docs/DELIVERY.md) | Incremental delivery notes: changes, tests, risks |
+| [Releases](https://github.com/myu28599-source/dsh-evolve-ultimate/releases) | Version history |
+
+## License
+
+MIT © 2026 · `dsh-evolve-ultimate`. DeepSeek Harness is an open-source project of DeepSeek (MIT); this plugin is not affiliated with it.

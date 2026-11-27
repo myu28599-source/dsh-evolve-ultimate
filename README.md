@@ -1,126 +1,212 @@
+> **语言：** 中文 · [English](README.en.md)
+
+<div align="center">
+
+<img src="icon.svg" width="96" alt="dsh-evolve-ultimate" />
+
 # dsh-evolve-ultimate 🧬
 
-> 给你的 AI Agent 装上**长期记忆 + 自我进化**：跨会话项目记忆、技能自动沉淀、分级审批、全程审计、随时回滚。
-> 数据全部存在本机，零遥测、零外部网络请求。
+### 让 Agent 记住走过的路，也长出自己的技能
 
-<details>
-<summary><b>English TL;DR</b></summary>
+![DSH](https://img.shields.io/badge/DSH-0.2.2--rc.5%20verified-4E9BF1) ![Tests](https://img.shields.io/badge/tests-172%20passing-brightgreen) ![Node](https://img.shields.io/badge/node-%3E%3D22.19-brightgreen) ![License](https://img.shields.io/badge/license-MIT-yellow.svg) ![Telemetry](https://img.shields.io/badge/telemetry-none-blue)
 
-Persistent, self-maintaining memory and skills for DeepSeek Harness agents. Cross-session project memory with zero-token recall (BM25 + bigram RRF, no vector DB, no API calls), auto-deposited skills with immutable versions and pointer rollback, a tiered approval queue (keyboard-friendly `/evolve`), a 45-minute fallback scheduler, and full audit. All data lives in one local SQLite file; zero telemetry. MIT licensed.
-</details>
+**长期记忆 · 技能自沉淀 · 分级审批 · 全程审计 · 随时回滚（v0.2.0）**
 
----
+> **当前版本 `0.2.0`** · 已在 **DSH `0.2.2-rc.5`** 真机验证（2026-11-27）· 兼容 `>= 0.2.1-rc.2 < 0.3.0`。
+> **172 项测试全绿**：unit 138 / integration 27 / scenario 7，`npm test` 约 2.3 秒。
 
-## 为什么值得装
+📖 **[完整设计说明](docs/ARCHITECTURE.md)** —— 数据模型 / 事件钩子 / 配置全表 / 失败降级 / 实现状态。
 
-**你的 Agent 现在的问题：** 每个新会话都失忆——项目约定、踩过的坑、你的偏好，全要重说一遍；重复做的活也永远从零开始；而"让 Agent 自己学"又让人不放心，怕它悄悄改坏什么。
+</div>
 
-**dsh-evolve-ultimate 一次解决这三件事：**
+**dsh-evolve-ultimate 是一个可运行的 Agent 自我维护层**——把项目里说过的事实、踩过的坑、定过的决策写进本机的单个 SQLite，下次会话首轮就把相关记忆带回来；重复做过的活会被计数、沉淀成技能草案，经你批准后才生效。记什么、改什么、能不能改，全部由确定性规则裁决，每次变更都有审计行，绝大多数都能一键撤回。它不训练模型，也不调用模型做检索。
 
-- 🧠 **跨会话记忆，首轮就有上下文。** Agent 通过 `evolve_remember` 把事实、偏好、决策、坑、流程、术语写进按项目隔离的记忆库；下一个新会话的**第一轮**就自动注入相关记忆。注入段落短且内容稳定（默认 1200 字符），不逐轮抖动，**不破坏 prompt cache**。
-- 🪤 **技能自沉淀，越用越强。** 重复的需求会被自动计数，达到阈值生成"技能草案"提案；你批准一次，以后所有会话都能直接调用这个技能。技能以**不可变版本**存储——回滚只是切指针，一秒完成、留痕可查。
-- 🖥️ **图形设置页，不用背命令。** **设置 → Evolve**（或插件页里打开 bundle 详情）就是一块完整面板：概览、待批队列一键批准/拒绝/撤销、技能回滚、记忆归档、参数开关与数值直接改——保存自动写回 `cordis.patch.yml` 并重启生效；还有一张命令速查表。斜杠命令和输入框快捷按钮照旧保留。
-- 🚦 **敢让它学，因为随时可收。** 所有记忆/技能变更走**分级审批**：低风险可配置自动落库；中/高危在开着的会话里**弹出原生审批选项**当场拍板（`allowed-once` 立即生效、拒绝立即驳回），无会话时落编号队列等你 `/evolve` 处理；物理删除永远要人工确认。每一次应用、拒绝、回滚都写审计行，**除物理删除外全部可回滚**。
-- 💸 **检索 0 token，成本可预期。** 召回走 FTS5/BM25 + bigram 倒排 RRF 融合，**不调用任何模型**；中文用 `@node-rs/jieba` 预分词，缺包自动降级 bigram。可选的语义"精读"默认 10 RPM 预算，限流或失败一律确定性降级——**不依赖第二个模型、不产生额外账单**。
-- ⏰ **兜底不赌运气。** 会话结束复盘之外，还有一个独立的 45 分钟低频调度器：扫未复盘会话、积压提案、记忆衰减、技能体检。队列落盘、幂等、可暂停——你关机漏掉的复盘，开机后自动补上。
-- 🔒 **隐私写在架构里。** 单个本地 SQLite（`node:sqlite`，零原生编译），插件运行时无遥测、无外部请求、无凭据读取；数据默认在 `${DSH_PROFILE_DIR}/.dsh-evolve-ultimate/`，宿主未提供 `DSH_PROFILE_DIR` 时回落 `~/.dsh-evolve-ultimate/`。要「搬走 profile 就带走全部数据」，把 `dataDir` 显式配置到 profile 目录内即可。
+> **装完不知道从哪看？** 直接打开 **设置 → Evolve**（或插件页里点开 bundle 详情）：待批队列、技能版本、记忆归档、参数表单、命令速查都在同一块面板上。[面板与裁决边界](#-图形界面同一块面板不是第二套裁决)见下文。
 
-## 工作原理（30 秒版）
+## ⚠️ 升级须知：默认数据目录不在 profile 里
 
-```
-新会话 ──首轮注入稳定记忆段落──▶ Agent 干活
-   ▲                              │ evolve_remember / evolve_skill_save
-   │                              ▼
-   └── 批准（设置页面板 / 原生弹窗 / /evolve 队列）◀── 分级提案队列 ◀── 风险门禁 + 威胁扫描
-                        │
-                        └── 45min 调度器兜底：复盘 / 维护 / 体检（持久幂等队列）
-```
+`resolveDataDir()` 的真实口径是 `${env.DSH_PROFILE_DIR ?? home}/.dsh-evolve-ultimate`。DSH 宿主进程里**没有** `DSH_PROFILE_DIR`（本机实测），所以默认落在 `~/.dsh-evolve-ultimate`，**不是**你的 profile 目录。
 
-## 安装
-
-```powershell
-git clone https://github.com/myu28599-source/dsh-evolve-ultimate.git
-```
-
-在 DSH 里：**Plugins → Add plugin → 选择克隆下来的 `dsh-evolve-ultimate` 目录**，重启一次 DSH。
-
-- 默认配置即可用，**不需要填任何配置**；`cordis.patch.yml` 里的键都是可选项。
-- 首次安装 DSH 会装可选依赖 `@node-rs/jieba`（N-API 预编译，不编译源码）。装不上也没关系——插件自动降级为 bigram 分词，`evolve_status` 会显示降级原因。
-- 兼容 DeepSeek Harness `>= 0.2.1-rc.2 < 0.3.0`。
-
-## 快速上手
-
-1. 启用插件，开个新会话。
-2. 让 Agent 干活。它会在合适时调用 `evolve_remember` 记住项目事实；下次开新会话，记忆自动出现。
-3. 某类活你重复做了几次？Agent 会自动沉淀技能草案（你也可以直接说"把这个沉淀成技能"）。
-4. **最省事的用法：打开 设置 → Evolve**（或插件页里打开 bundle 详情）——队列、技能、记忆、参数都在一块面板上点。想用键盘也行：输入框敲 `/evolve` 看编号队列（`!!` 高危 / `!` 中危 / `·` 低危），`/evolve 1` 批准、`/evolve reject 2` 驳回、`/evolve rollback 1` 撤销最近的变更；输入框下方还有一排 **Evolve** 快捷按钮。
-5. 想歇一会后台扫描：`/evolve scheduler pause` 或在面板上点「暂停巡检」；想看健康快照：`/evolve status` 或面板概览。
-
-## 工具一览（13 个 `evolve_*`）
-
-| 工具 | 作用 |
+| 想要的效果 | 做法 |
 |---|---|
-| `evolve_remember` | 写一条项目记忆（去重；近似重复会提示改用更新） |
-| `evolve_recall` | 0-token 检索（BM25 + bigram + RRF）；`deep=true` 可选语义精读 |
-| `evolve_memory_list` | 按状态/类型列举记忆 |
-| `evolve_forget` | 归档（默认）或申请物理删除（高危） |
-| `evolve_skill_save` | 提交技能草案提案（create=中危 / update=高危） |
-| `evolve_skill_list` / `evolve_skill_read` | 查看技能与不可变版本历史 |
-| `evolve_skill_rollback` | 切回历史版本（只动指针，审计留痕） |
-| `evolve_propose` | 更新 / 合并 / 归档 / 删除类提案 |
-| `evolve_review` | 编号队列：list / approve / reject / rollback |
-| `evolve_scheduler` | 兜底调度器：status / pause / resume / run |
-| `evolve_status` | 健康快照（schema、分词器、计数、账本、同步、调度器） |
-| `evolve_sync` | 多设备同步：status / push / pull / both / resolve / rollback |
+| 保持现状 | 什么都不用改，数据仍在用户主目录的 `.dsh-evolve-ultimate/` |
+| 搬走 profile 就带走全部数据 | 在 `cordis.patch.yml` 显式写 `dataDir: ${DSH_HOME}/profiles/desktop/.dsh-evolve-ultimate`（宿主需能读到该变量；也支持 `~`） |
+| 多设备同步 | `sync.enabled: true`、`sync.backend: dir`、`sync.path: <目录>`；插件只写文件，**不联网、不执行 git** |
 
-## 斜杠命令（键盘审批）
+细节见 [ARCHITECTURE §5 配置清单](docs/ARCHITECTURE.md) 与 [DETAIL / 已知限制](docs/DETAIL.md)。
 
-| 命令 | 作用 |
+## ⚠️ 升级须知：默认所有提案都要人工确认
+
+`approval.mode` 默认 `tiered`，`lowRiskAuto` 默认 **false**——技能草案、记忆更新/合并/归档/删除等**提案**一律先问你，不会悄悄落库。
+
+| 配置 | 行为 |
 |---|---|
-| `/evolve` | 打印编号队列 |
-| `/evolve 1` | 批准 #1 |
-| `/evolve reject 2` | 拒绝 #2 |
-| `/evolve rollback 1` | 撤销最近第 1 个已应用的提案 |
-| `/evolve status` | 健康快照 |
-| `/evolve scheduler [run\|pause\|resume]` | 巡检控制 |
-| `/evolve sync [push\|pull\|rollback]` | 多设备同步 |
+| `lowRiskAuto: false`（默认） | 低风险提案也走确认；中/高危走原生弹窗或编号队列 |
+| `lowRiskAuto: true` | 只有低风险提案自动落库，一次工具调用完成 |
+| `mode: all` / `mode: none` | 全部问 / 除高危外全部自动；**高危永远人工确认**，`none` 也不能豁免 |
 
-## 配置（全部可选，默认即可用）
+⚠️ 这不等于「记忆写不进去」：`evolve_remember` 是**直接落库的记忆写入**（先过威胁扫描），不进提案队列；提案闸门管的是技能与既有记忆的变更。
 
-| 组 | 关键项 |
-|---|---|
-| 根 | `enabled`、`dataDir`（默认 `$DSH_PROFILE_DIR/.dsh-evolve-ultimate`；宿主无该变量时回落 `~/.dsh-evolve-ultimate`） |
-| 召回 | `recall.enabled`、`bm25Pool`、`bigramPool`、`rrfK`、`tokenizer`（`jieba`/`bigram`） |
-| 注入 | `inject.budgetChars`、`hardCapChars`、`maxItems`、`tiers`、`stablePrefix` |
-| 精读 | `auxModel: agnes/agnes-3.0-flash`、`auxFallback: deterministic`、`auxRateLimitRpm: 10`、`maxCandidates` |
-| 记忆 | `memory.softDeleteOnly`、`decayHalfLifeDays`、`staleAfterDays`、`archiveAfterDays`、`mergeSimilarity` |
-| 技能 | `skills.pinProtection`、`maxActive`、`autoCreate.{minRepeat,minConfidence}` |
-| 复盘 | `reflect.enabled/onSessionEnd/everyNTurns/evidenceRequired` |
-| 调度器 | `scheduler.enabled`、`interval_minutes`（默认 45）、`idle_only`、`night_window`、`max_concurrency`、`misfire_grace_minutes` |
-| 审批 | `approval.mode`（`tiered`/`all`/`none`）、`lowRiskAuto`、`mediumRequiresConfirm`（high 恒为人工） |
-| 安全 | `security.threatScan`、`maxWritesPerTurn`、`physicalDelete` |
-| 同步 | `sync.enabled`（默认关）、`backend: dir`、`conflictPolicy` |
-
-## 安全边界
-
-- 模型**只能写记忆与技能**，写不了策略、提示词路由、配置或审计；`evolve_*` 工具面就是这么窄。
-- 写入前扫描：控制面引用、指令劫持、凭据泄漏、内联远程执行——命中即拦。
-- 默认归档不删；物理删除要 `security.physicalDelete='explicit'` + 高危人工确认，且不可回滚。
-- pin 住的技能拒绝自动归档 / 删除 / 重写。
-- 无遥测、无外部网络请求（源码里一个 `fetch` 都没有）。
-
-## 开发与测试
+## ⚡ 三条命令上手
 
 ```powershell
 git clone https://github.com/myu28599-source/dsh-evolve-ultimate.git
 cd dsh-evolve-ultimate
-npm install   # 仅可选依赖 @node-rs/jieba
-npm test      # node --test，172 项：单元 + 集成（真实 apply()）+ 场景
+npm test        # 172 项全过；install 只需要可选依赖 @node-rs/jieba
 ```
 
-- 架构与全部设计决策：[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
-- 插件详情页（Plugin Manager 里可见）：[docs/DETAIL.md](docs/DETAIL.md)
+> 上面三条**不需要模型凭据、不需要联网**。然后在 DSH：**Plugins → Add plugin → 选择 `dsh-evolve-ultimate` 目录**，重启一次 DSH 即可；默认配置可用，`cordis.patch.yml` 里的键都是可选项。
 
-## License
+| 你说 | 背后发生什么（真实工具链） |
+|---|---|
+| 「记住：我们发布窗口是每周三」 | `evolve_remember` 过威胁扫描 → 按项目去重落 SQLite → 审计行记 `memory.applied` |
+| 「把上次定的接口约定讲一遍」 | 新会话首轮自动注入稳定记忆段；或 `evolve_recall` 走 FTS5/BM25 + bigram RRF 检索 |
+| 「把这个沉淀成技能」 | `evolve_skill_save` 生成中/高危提案 → 原生弹窗批准 → 技能 v1 落库、不可变版本、可切指针回滚 |
+| 「撤销刚才那次改动」 | `/evolve rollback 1` 或面板「撤销最近变更」→ 同一套 Host 回滚函数 + 审计留痕 |
 
-MIT — 见 [LICENSE](LICENSE)。
+## 🌱 自维持闭环的五条承诺
+
+契约不是口号，每一条都落在可验证的机制上：
+
+| 承诺 | 含义 | 在插件中的实现 |
+|---|---|---|
+| ✦ **记住** | 说过的项目事实不会白说 | `evolve_remember` 去重落库；新会话首轮注入稳定段落（默认 1200 字符、硬上限 2400） |
+| 🪤 **长出** | 重复做的活会变成可复用技能 | 重复需求/错误计数 → 技能草案 → 分级批准 → 不可变版本 + 调用计数 |
+| 🚦 **可收** | 学什么由你拍板，不由模型决定 | 中/高危原生确认；无开轮退回编号队列；物理删除永远人工确认 |
+| ↩️ **可退** | 改错了能回来 | 技能回滚只切指针；记忆保留修订；除物理删除外全部可回滚 |
+| 🔒 **可证** | 不偷偷联网、不偷偷改配置 | 单一本地 SQLite；运行时源码无 `fetch`/`http(s)`/`net.connect`；模型写面只有记忆与技能 |
+
+> 我的记忆、我的技能、我的改动记录——这些东西构成了我这个 Agent 的「经验层」，它存在，经验就不会丢。
+
+## ✨ 核心亮点
+
+- **🧠 不失忆**——按项目隔离的跨会话记忆，首轮就带上下文；注入段落内容稳定，不逐轮抖动，不破坏 prompt cache。
+- **💸 检索 0 token**——FTS5/BM25 + bigram 倒排 RRF 融合，**不调用模型**；中文用 `@node-rs/jieba` 预分词，缺包自动降级 bigram 并在 `evolve_status` 标明原因。
+- **🪤 技能自沉淀**——重复需求达到阈值生成草案，批准一次，后续会话直接可用；技能版本不可变，回滚只是切指针。
+- **🚦 分级门禁**——控制面引用 / 指令劫持 / 凭据泄漏 / 内联远程执行，写入前扫描命中即拦；高危变更永远人工确认。
+- **⏰ 双保险兜底**——会话结束立即复盘；另有独立的 45 分钟低频调度器扫未复盘会话、积压提案、记忆衰减、技能体检，队列落盘、幂等、可暂停。
+- **🖥️ 图形面板**——**设置 → Evolve** 一块面板管完队列、技能、记忆、参数；保存写回 `cordis.patch.yml` 并自动重启一次。
+- **📊 可复现验证**——172 项测试（`npm test`）+ 真实 Electron 宿主运行时的安装产物链路（`spike/verify-installed-host.mjs`）。
+
+## 🗺️ 插件全景
+
+> 这不是一堆工具函数，而是一套有明确分层的自我维护运行时。每层独立可用，模型只会碰到「记忆 + 技能」那一层。
+
+| 层 | 位置 | 系统功能 | 一句话定位 |
+|---|---|---|---|
+| 🧠 **记忆内核** | [`src/memory.js`](src/memory.js) · [`src/recall.js`](src/recall.js) · [`src/inject.js`](src/inject.js) | 写入 · 召回 · 首轮注入 | 事实/偏好/决策/坑/流程/术语去重落库，BM25 + bigram RRF 零 token 召回 |
+| 🪤 **技能层** | [`src/skills.js`](src/skills.js) · [`src/signals.js`](src/signals.js) | 自沉淀 · 版本 · 回滚 | 重复需求计数 → 草案，不可变版本 + 指针回滚 |
+| 🚦 **门禁层** | [`src/guard.js`](src/guard.js) · [`src/proposal.js`](src/proposal.js) | 风险分级 · 审批 · 审计 | 模型只能提交提案，裁决权始终在人手里 |
+| ⏰ **兜底层** | [`src/reflect.js`](src/reflect.js) · [`src/scheduler.js`](src/scheduler.js) | 复盘 · 巡检 · 幂等队列 | 会话钩子 + 45 分钟调度器，关机漏掉的开机补 |
+| 🔄 **同步层** | [`src/sync.js`](src/sync.js) | 多设备文件同步 | 本地目录 / git 工作树两种后端，按行合并、显式解冲突 |
+| 🖥️ **面板层** | [`src/panel.js`](src/panel.js) · [`client.js`](client.js) | 图形设置页 | 三条路由挂在同一套 Host 裁决函数上，不是第二套审批 |
+
+## 🚫 它不是什么
+
+- **不是基础模型**——不发布权重、不做预训练、不替你选模型。
+- **不是向量数据库**——没有 embedding、没有向量索引；召回是 BM25 + bigram 的确定性融合。
+- **不是自动放行器**——默认所有提案都要人工确认；「自我进化」的前提是你先点头。
+- **不联网、不执行 git**——`sync` 只写文件；提交/推送交给你的 git 工具。
+- **不宣称 AGI**——它是一套工程机制：记忆怎么存、技能怎么长、变更怎么审、错了怎么退。
+
+## 🏗️ 架构（以 DSH 为例）
+
+```
+DeepSeek Harness (cordis)
+  Agent Loop ──┬── 工具面 evolve_*（13 个：记忆 / 技能 / 提案 / 状态 / 同步 / 调度）
+               └── session/event（首轮注入 · 回合记账 · 会话复盘）
+                     │
+┌────────────────────▼──────────────────────────────┐
+│ dsh-evolve-ultimate（Host bundle）                 │
+│   node:sqlite 单库 + WAL + FTS5                    │
+│   威胁扫描 → 风险分级 → 提案 → 裁决 → apply → 审计   │
+│   技能正文不可变版本；回滚 = 切指针                 │
+└─────────────────────────────────────────────────────┘
+                     │ GET state / POST action / POST config
+        设置 → Evolve  ·  插件详情  ·  /evolve  ·  输入框快捷按钮
+```
+
+**记忆只有一个真源**：`dataDir` 下的单个 SQLite 文件（+ WAL）。技能正文的权威副本同样在库里，`dataDir/skills/*.md` 只是默认关闭的可选镜像。面板、斜杠命令、原生弹窗三条入口最终都调用同一套 Host 函数。
+
+## ⚖️ 四个容易误读的设计取舍
+
+### 1. `deep=true` 才精读，注入永远是确定性的
+
+`evolve_recall(deep=true)` 才会把候选池交给辅助模型重排；首轮注入段落走的是**确定性 RRF**，不会因为精读开关而每步多一次模型调用。限流或失败时退回确定性顺序，不会挂起主流程。
+
+### 2. `auxModel.fallback` 被归一化锁死为 `deterministic`
+
+配置里写 `auxFallback: <别的模型>` 不会生效——`normalizeConfig()` 强制 `fallback = 'deterministic'`。这是有意设计：精读是可选增强，不是第二个账单来源。可用写法是 `auxModel: agnes/agnes-3.0-flash` 这个简写，或对象形式 `auxModel: { provider, model, rpm, ... }`。
+
+### 3. `night_window` 是「重型任务允许窗口」，不是停机时间
+
+默认 `[2, 6]` 表示低峰时段允许跑重型巡检；窗口外调度器照常 tick，只是 `allowHeavy = false`，重型任务延后。`forced`（例如 `/evolve scheduler run`）会绕过窗口限制。`idle_only`、`misfire_grace_minutes` 是另外两道独立闸。
+
+### 4. `spike/` 里有 `fetch`，但运行时没有
+
+`spike/probe-aux-live.mjs` 是人工调试用的真实 provider 探针，从环境变量读 key；`package.json` 的 `files` 不含 `spike/`，插件运行时不会加载它。判断「无外呼」应 grep `src/` 与 `index.js`，而不是整个仓库。
+
+## 🧰 工具面（13 个 `evolve_*`）
+
+| 能力 | Host 工具 |
+|---|---|
+| 写入 · 检索 · 列举 · 遗忘 | `evolve_remember` · `evolve_recall`（`deep=true` 可选精读）· `evolve_memory_list` · `evolve_forget` |
+| 技能沉淀 · 查看 · 回滚 | `evolve_skill_save` · `evolve_skill_list` · `evolve_skill_read` · `evolve_skill_rollback` |
+| 提案 · 裁决 · 状态 | `evolve_propose` · `evolve_review` · `evolve_status` |
+| 兜底调度 · 多设备同步 | `evolve_scheduler` · `evolve_sync` |
+
+> `evolve_forget` 默认只归档；物理删除需要 `security.physicalDelete: 'explicit'` 且高危人工确认，且**不可回滚**。技能 pin 保护会拒绝自动归档/删除/重写。
+
+## 🖥️ 图形界面：同一块面板，不是第二套裁决
+
+面板挂在三条 Host 路由上，本身不持有裁决权：
+
+| 路由 | 作用 |
+|---|---|
+| `GET /_dsh/evolve-ultimate/state` | 一次性快照：记忆/技能/待批/项目、分词器、数据目录、账本、调度器、同步 |
+| `POST /_dsh/evolve-ultimate/action` | 批准 / 拒绝 / 回滚 / 调度器控制 / 记忆归档 |
+| `POST /_dsh/evolve-ultimate/config` | 经配置编辑器写回 `cordis.patch.yml` 并重启一次 |
+
+键盘用户不必点鼠标：`/evolve` 打印编号队列（`!!` 高危 / `!` 中危 / `·` 低危），`/evolve 1` 批准、`/evolve reject 2` 驳回、`/evolve rollback 1` 撤销最近一次已应用的变更；`/evolve status` 看健康快照，`/evolve scheduler [run|pause|resume]` 控调度，`/evolve sync [push|pull|rollback]` 控同步。输入框下方还有一排 **Evolve** 快捷按钮。
+
+## 🔐 权限：读 / 写 / 裁三层
+
+| 面 | 给谁 | 边界 |
+|---|---|---|
+| 读 | 模型 · 面板 · 巡检 | `evolve_recall` / `*_list` / `*_read` / `evolve_status`；不产生裁决 |
+| 写 | 模型 | `evolve_remember` 直接落记忆（过扫描）；技能与既有记忆变更只能提交提案 |
+| 裁 | 人 | 面板按钮 / 原生确认弹窗 / `/evolve` 编号队列；物理删除永远显式确认 |
+
+写入前扫描覆盖控制面引用、指令劫持、凭据泄漏、内联远程执行；命中即拦并写审计行。模型写不了策略、提示词路由、配置或审计——`evolve_*` 工具面就是这么窄。
+
+## 📚 文档地图
+
+| 去哪里 | 看什么 |
+|---|---|
+| [docs/ 索引](docs/README.md) | 文档归域规则 · 本仓全部文档入口 |
+| [ARCHITECTURE](docs/ARCHITECTURE.md) | 能力矩阵 / 数据模型 DDL / 事件钩子 / 配置全表 / 降级矩阵 / 实现状态 |
+| [DETAIL](docs/DETAIL.md) | Plugin Manager 里显示的插件详情、使用方法与已知限制 |
+| [DELIVERY](docs/DELIVERY.md) | 各增量交付记录：变更清单 / 测试结果 / 已知风险 |
+| [spike/verify-installed-host.mjs](spike/verify-installed-host.mjs) | 真实 Electron 宿主 + 安装产物的端到端链路验证脚本 |
+| [Releases](https://github.com/myu28599-source/dsh-evolve-ultimate/releases) | 逐版本变更（本 README 不维护发布日志） |
+
+## 🤝 贡献与验证文化
+
+**尤其欢迎「经过验证有效」的提交。** issue 请给出触发条件、最小复现与实测读数；PR 请附改动说明与复跑命令（`npm test`、必要时 `spike/` 脚本）。结论以**能被独立复跑**为准；缺少证据、无法复现的描述，我们会先回帖请求补充再处置。
+
+- **测试门槛**：新改动必须保持 `npm test` 全绿（当前 172 项）；改配置语义请同步补 `test/unit/config.test.js` 与 [ARCHITECTURE §5](docs/ARCHITECTURE.md)。
+- **失败路径优先**：限流、超时、冲突、回滚、降级这类「跑不通」的读数比「跑通了」更有价值，欢迎开 [Issue](https://github.com/myu28599-source/dsh-evolve-ultimate/issues) 并附 `evolve_status` 输出。
+- **安全缺陷**：含可直接利用细节的走私密通道，其余仍走公开 issue。
+
+## 📏 六条实现纪律
+
+1. **不写安装目录**——只写 `dataDir`，启动时探测可写性，不可写降级为只读 + 提示。
+2. **模型写面收窄**——模型只能写记忆与技能；策略、提示词路由、配置、审计不开放。
+3. **变更一律分级**——风险门禁 + 人工裁决；高危永不自动放行。
+4. **留痕且可退**——应用/拒绝/回滚都有审计行；除物理删除外可回滚。
+5. **失败确定性降级**——jieba 缺失降 bigram，精读限流降 RRF，任务失败按退避重排。
+6. **测试先行**——增量独立可编译、可测试，测试不过不进下一个（当前 172 项）。
+
+## 许可证
+
+MIT © 2026 · `dsh-evolve-ultimate`。DeepSeek Harness 为 DeepSeek 官方开源项目（MIT），本插件与之无隶属关系。
