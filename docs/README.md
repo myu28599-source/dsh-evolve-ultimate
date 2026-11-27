@@ -24,7 +24,7 @@ test/                   ← unit / integration / scenario 三层测试
 | 文档 | 内容 |
 |---|---|
 | [ARCHITECTURE.md](ARCHITECTURE.md) | 运行时形态、21 个 `src/*.js` 模块映射、SQLite DDL、事件钩子清单、配置项全表、失败降级矩阵、增量顺序、实现状态 |
-| [DELIVERY.md](DELIVERY.md) | 各增量交付记录：**当前累计 172 项测试**（unit 138 + integration 27 + scenario 7）；文中的 106 / 146 / 158 / 163 / 172 是各增量当时的读数，属历史记录 |
+| [DELIVERY.md](DELIVERY.md) | 各增量交付记录：**当前累计 175 项测试**（unit 141 + integration 27 + scenario 7）；文中的 106 / 146 / 158 / 163 / 172 是各增量当时的读数，属历史记录 |
 
 ## 面向使用者
 

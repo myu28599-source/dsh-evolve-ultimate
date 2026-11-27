@@ -141,8 +141,8 @@
   <rect x="40" y="794" width="790" height="310" rx="12" fill="#111936" stroke="#5b8def" stroke-opacity="0.35"/>
   <circle cx="66" cy="822" r="12" fill="url(#head)"/>
   <text x="66" y="827" text-anchor="middle" font-family="Segoe UI, sans-serif" font-size="11" font-weight="700" fill="#ffffff">5</text>
-  <text x="88" y="827" font-family="Microsoft YaHei, sans-serif" font-size="15" font-weight="600" fill="#ffffff">设置（17 项）</text>
-  <text x="232" y="827" font-family="Microsoft YaHei, sans-serif" font-size="11" fill="#a9b6d8">保存后写回 cordis.patch.yml，插件自动重启一次</text>
+  <text x="88" y="827" font-family="Microsoft YaHei, sans-serif" font-size="15" font-weight="600" fill="#ffffff">设置（18 项）</text>
+  <text x="232" y="827" font-family="Microsoft YaHei, sans-serif" font-size="11" fill="#a9b6d8">含「会话审批按钮」开关 · 保存后写回 cordis.patch.yml 并重启一次</text>
 
   <g font-family="Microsoft YaHei, sans-serif" font-size="10.5">
     <!-- row 1 -->
@@ -249,7 +249,7 @@
     <text x="874" y="477">但记录还在，可找回。</text>
 
     <text x="874" y="514" font-weight="600" fill="#7dd3fc">⑤ 设置</text>
-    <text x="874" y="535">17 个开关 / 数字 / 下拉，只有改动</text>
+    <text x="874" y="535">18 个开关 / 数字 / 下拉，只有改动</text>
     <text x="874" y="553">的项才会提交；保存触发一次插件</text>
     <text x="874" y="571">重启，页面 1.6 秒后自动拉新快照。</text>
 

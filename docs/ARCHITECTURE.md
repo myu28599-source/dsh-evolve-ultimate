@@ -1,6 +1,6 @@
 # dsh-evolve-ultimate — 设计说明（v0.1）
 
-> 状态：已实现并交付（172 项测试全绿）。
+> 状态：已实现并交付（175 项测试全绿）。
 > 形态：单个 DSH bundle（Host half + 可选 Client half），包名 `dsh-evolve-ultimate`。
 > 基座策略：`dsh-evolve` 等仅作机制参考，**不引入依赖、不包裹、不复制代码**。
 
@@ -818,4 +818,4 @@ turn/end 记账    ┘                    │   ├─ claimTasks()：条件更�
 
 **10 RPM 实测（补充要求）**：真实 provider 连打 12 次，第 10 次返回 `429`，与前 9 次 200 —— 与 `auxRateLimitRpm: 10` 设计一致；本地令牌桶在 burst 用尽后按 6s 间隔放行，第 4 次调用 `waitMs=6000`。限流时 `evolve_recall` 返回 `mode='rrf'` 且仍有候选，主流程不阻塞；回退路径不含任何第二模型。
 
-测试总量：**172 项全通过**（unit 138 + integration 27 + scenario 7）。另外在**真实 Electron 宿主运行时**（Node 24.21 / SQLite 3.53.4 / jieba 原生词典）对**安装后的 profile 软链接产物**跑了一遍完整链路：init → remember → recall → skill_save → approve → skill catalog → skill content → status → scheduler，全部通过（`spike/verify-installed-host.mjs`）。`src/` 与 `index.js` 全文 grep 无 `fetch`/`http(s)://`/`node:https`/`net.connect`，即「无遥测、无外呼」可机械验证。
+测试总量：**175 项全通过**（unit 141 + integration 27 + scenario 7）。另外在**真实 Electron 宿主运行时**（Node 24.21 / SQLite 3.53.4 / jieba 原生词典）对**安装后的 profile 软链接产物**跑了一遍完整链路：init → remember → recall → skill_save → approve → skill catalog → skill content → status → scheduler，全部通过（`spike/verify-installed-host.mjs`）。`src/` 与 `index.js` 全文 grep 无 `fetch`/`http(s)://`/`node:https`/`net.connect`，即「无遥测、无外呼」可机械验证。
