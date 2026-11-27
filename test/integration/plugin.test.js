@@ -421,7 +421,7 @@ test('plugin: turn-stopping queues reflection every N turns without blocking', a
   }
 });
 
-test('plugin: a high-risk proposal is confirmed through the native approval surface', async () => {
+test('plugin: every ask-path proposal (medium and high) is confirmed through the native approval surface', async () => {
   const asks = [];
   const app = boot({
     approval: async (request) => {
@@ -435,10 +435,13 @@ test('plugin: a high-risk proposal is confirmed through the native approval surf
       { name: 'native-approved', description: 'd', content: '# v1' },
       app.exec('s1'),
     );
-    assert.equal(created.path, 'ask');
-    assert.equal(asks.length, 0, 'medium risk does not ask natively');
-    // The skill only exists once the creation proposal is approved.
-    await app.tool('evolve_review').execute({ action: 'approve', id: created.proposalId }, app.exec('s1'));
+    // Medium risk now asks natively too: allowed-once applies it immediately.
+    assert.equal(created.risk, 'medium');
+    assert.equal(created.path, 'approved');
+    assert.equal(created.approval, 'allowed-once');
+    assert.equal(asks.length, 1);
+    assert.match(asks[0].reason, /skill create/);
+    assert.equal(app.engine.db.get('SELECT current_version FROM skill WHERE name = ?', 'native-approved').current_version, 1);
 
     const updated = await app.tool('evolve_skill_save').execute(
       { name: 'native-approved', content: '# v2' },
@@ -447,8 +450,8 @@ test('plugin: a high-risk proposal is confirmed through the native approval surf
     assert.equal(updated.risk, 'high');
     assert.equal(updated.path, 'approved');
     assert.equal(updated.approval, 'allowed-once');
-    assert.equal(asks.length, 1);
-    assert.match(asks[0].reason, /skill update/);
+    assert.equal(asks.length, 2);
+    assert.match(asks[1].reason, /skill update/);
     assert.equal(app.engine.db.get('SELECT current_version FROM skill WHERE name = ?', 'native-approved').current_version, 2);
   } finally {
     await app.close();

@@ -42,14 +42,14 @@ export function buildTools({ db, cfg, tokenizer, resolveProject, invalidateSkill
   const deps = { tokenizer, invalidate: invalidateSkills };
 
   /**
-   * High-risk proposals are put in front of the user through the Harness'
-   * native approval surface when it is available (inside an open turn). A
-   * rejected or unavailable answer leaves the proposal pending — the queue
-   * stays the source of truth.
+   * Every proposal on the 'ask' path (medium and high risk, per the configured
+   * approval tiers) is put in front of the user through the Harness' native
+   * approval surface when it is available (inside an open turn). A rejected
+   * or unavailable answer leaves the proposal pending — the numbered queue
+   * stays the source of truth and the fallback.
    */
-  const gateHighRisk = async (created, { toolName, exec, reason }) => {
+  const gateAsk = async (created, { toolName, exec, reason }) => {
     if (!approval?.ask || !created?.ok || created.path !== 'ask') return created;
-    if (created.proposal?.risk !== 'high') return created;
     let outcome = 'unavailable';
     try {
       outcome = await approval.ask({ toolName, reason, exec });
@@ -222,7 +222,7 @@ export function buildTools({ db, cfg, tokenizer, resolveProject, invalidateSkill
           deps,
         );
         if (!created.ok) return { ok: false, blocked: true, reasons: created.reasons };
-        const gated = await gateHighRisk(created, {
+        const gated = await gateAsk(created, {
           toolName: 'evolve_skill_save',
           exec,
           reason: `skill ${kind === 'skill_update' ? 'update' : 'create'}: ${args?.name}`,
@@ -374,7 +374,7 @@ export function buildTools({ db, cfg, tokenizer, resolveProject, invalidateSkill
           deps,
         );
         if (!created.ok) return { ok: false, blocked: true, reasons: created.reasons };
-        const gated = await gateHighRisk(created, { toolName: 'evolve_propose', exec, reason: `${kind}${args?.id ? `: ${args.id}` : ''}` });
+        const gated = await gateAsk(created, { toolName: 'evolve_propose', exec, reason: `${kind}${args?.id ? `: ${args.id}` : ''}` });
         return {
           ok: true,
           path: gated.path,
@@ -493,7 +493,7 @@ export function buildTools({ db, cfg, tokenizer, resolveProject, invalidateSkill
           deps,
         );
         if (!created.ok) return { ok: false, blocked: true, reasons: created.reasons };
-        const gated = await gateHighRisk(created, {
+        const gated = await gateAsk(created, {
           toolName: 'evolve_forget',
           exec,
           reason: `${mode === 'delete' ? 'permanent delete' : 'archive'} memory: ${args?.id}`,
