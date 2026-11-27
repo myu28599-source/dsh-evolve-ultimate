@@ -115,7 +115,7 @@ git clone https://github.com/myu28599-source/dsh-evolve-ultimate.git
 git clone https://github.com/myu28599-source/dsh-evolve-ultimate.git
 cd dsh-evolve-ultimate
 npm install   # 仅可选依赖 @node-rs/jieba
-npm test      # node --test，163 项：单元 + 集成（真实 apply()）+ 场景
+npm test      # node --test，172 项：单元 + 集成（真实 apply()）+ 场景
 ```
 
 - 架构与全部设计决策：[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
