@@ -39,6 +39,16 @@ test('panel: config patches are type-checked, clamped, and unknown keys dropped'
   assert.equal(sanitizeConfigPatch({ 'approval.mode': 'bogus' }), null);
 });
 
+test('panel: the composer dock switch is writable through the settings whitelist', () => {
+  assert.deepEqual(sanitizeConfigPatch({ 'composer.dockEnabled': false }), {
+    composer: { dockEnabled: false },
+  });
+  assert.deepEqual(sanitizeConfigPatch({ 'composer.dockEnabled': true }), {
+    composer: { dockEnabled: true },
+  });
+  assert.equal(sanitizeConfigPatch({ 'composer.dockEnabled': 'yes' }), null, 'wrong type is dropped');
+});
+
 test('panel: state carries counts, queue, skills, memories and effective config', () => {
   const { engine } = makeEngine();
   const project = seed(engine);

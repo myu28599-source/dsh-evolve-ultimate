@@ -12,6 +12,12 @@
  * The panel reads and writes through the Host half's `/_dsh/evolve-ultimate/*`
  * routes. Every mutation reuses the Host-side gate (proposal approval, pin
  * protection, config editor), so this file never decides anything on its own.
+ *
+ * Visual language: the dark "control room" palette used by the repo's
+ * diagrams — deep blue-violet gradient canvas, translucent blue-bordered
+ * cards, gradient section numbers, and green/amber/red risk tones. Colours
+ * are self-contained (light text on dark surfaces) so the panel stays
+ * readable regardless of the host's light/dark theme.
  */
 window.__ModuleLoader__.load({
   id: 'dsh-evolve-ultimate',
@@ -24,77 +30,101 @@ window.__ModuleLoader__.load({
     const CONFIG_ROUTE = '/_dsh/evolve-ultimate/config';
 
     /* ------------------------------------------------------------------ */
-    /* theme tokens (fallbacks keep the panel readable if one is renamed)   */
+    /* theme tokens — self-contained dark palette (mirrors docs/images/*)   */
     /* ------------------------------------------------------------------ */
     const T = {
-      bg1: 'var(--dsw-alias-bg-layer-1, rgba(127,127,127,0.08))',
-      bg2: 'var(--dsw-alias-bg-layer-2, rgba(127,127,127,0.14))',
-      border: 'var(--dsw-alias-border-l1, rgba(127,127,127,0.28))',
-      borderStrong: 'var(--dsw-alias-border-l2, rgba(127,127,127,0.45))',
-      primary: 'var(--dsw-alias-brand-primary, #4c8dff)',
-      secondary: 'var(--dsw-alias-label-secondary, rgba(127,127,127,0.9))',
-      error: 'var(--dsw-alias-state-error-primary, #e5484d)',
-      warn: 'var(--dsw-alias-state-warn-primary, #d9a400)',
-      ok: 'var(--dsw-alias-state-success-primary, #2f9e44)',
-      idle: 'var(--dsw-alias-state-idle-primary, rgba(127,127,127,0.8))',
+      bg0: '#0b1020',
+      bg1: '#111936',
+      bg2: '#1b2748',
+      bg3: '#151d38',
+      border: 'rgba(91,141,239,0.35)',
+      borderSoft: 'rgba(91,141,239,0.18)',
+      borderStrong: 'rgba(125,211,252,0.55)',
+      primary: '#7dd3fc',
+      primarySoft: '#93c5fd',
+      accent: '#a855f7',
+      accentSoft: '#d8b4fe',
+      text: '#ffffff',
+      textSoft: '#dbe4ff',
+      secondary: '#a9b6d8',
+      muted: '#6f7fa8',
+      ok: '#7ee2a0',
+      okBorder: '#2f9e44',
+      okBg: '#0f2a1c',
+      warn: '#fbbf24',
+      warnBorder: '#d9a400',
+      warnBg: '#3a2e10',
+      error: '#ff8a8f',
+      errorBorder: '#e5484d',
+      errorBg: '#3a1418',
+      idle: '#93c5fd',
     };
+    const GRAD_BG = 'linear-gradient(135deg,#0b1020 0%,#151a3a 100%)';
+    const GRAD_HEAD = 'linear-gradient(90deg,#5b8def 0%,#a855f7 100%)';
 
     const PANEL = {
       fontFamily: 'inherit',
       fontSize: 13,
-      color: 'var(--dsw-alias-label-primary, inherit)',
+      color: T.text,
       display: 'flex',
       flexDirection: 'column',
       gap: 14,
-      padding: '4px 2px 24px',
+      padding: 16,
+      borderRadius: 16,
+      background: GRAD_BG,
+      border: `1px solid ${T.borderSoft}`,
       maxWidth: 980,
     };
     const CARD = {
       border: `1px solid ${T.border}`,
-      borderRadius: 10,
+      borderRadius: 12,
       background: T.bg1,
-      padding: '12px 14px',
+      padding: '14px 16px',
       display: 'flex',
       flexDirection: 'column',
       gap: 10,
+      boxShadow: '0 2px 14px rgba(0,0,0,0.28)',
     };
     const ROW = { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' };
-    const GRID = { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(150px, 1fr))', gap: 8 };
+    const GRID = { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(100px, 1fr))', gap: 8 };
     const BTN = {
       font: 'inherit',
       fontSize: 12,
       lineHeight: '20px',
-      padding: '1px 10px',
-      borderRadius: 6,
+      padding: '2px 12px',
+      borderRadius: 8,
       border: `1px solid ${T.borderStrong}`,
       background: T.bg2,
-      color: 'inherit',
+      color: T.primarySoft,
       cursor: 'pointer',
       whiteSpace: 'nowrap',
+      fontWeight: 500,
     };
-    const BTN_PRIMARY = { ...BTN, borderColor: T.primary, color: T.primary };
+    const BTN_PRIMARY = { ...BTN, borderColor: T.primary, color: T.primary, background: 'rgba(91,141,239,0.16)' };
     const INPUT = {
       font: 'inherit',
       fontSize: 12,
       lineHeight: '20px',
-      padding: '2px 8px',
-      borderRadius: 6,
+      padding: '2px 10px',
+      borderRadius: 8,
       border: `1px solid ${T.border}`,
-      background: 'transparent',
-      color: 'inherit',
+      background: T.bg0,
+      color: T.text,
       minWidth: 120,
     };
     const MUTED = { color: T.secondary, fontSize: 12 };
-    const SECTION_TITLE = { fontSize: 13, fontWeight: 600, margin: 0 };
+    const SECTION_TITLE = { fontSize: 15, fontWeight: 600, margin: 0, color: T.text };
     const TABLE_ROW = {
       display: 'grid',
       gridTemplateColumns: 'minmax(0, 1fr) auto',
       gap: 8,
       alignItems: 'center',
-      padding: '5px 8px',
-      borderRadius: 6,
+      padding: '7px 10px',
+      borderRadius: 8,
       background: T.bg2,
+      border: `1px solid ${T.borderSoft}`,
     };
+    const CODE = { color: T.primary, background: T.bg0, padding: '1px 5px', borderRadius: 4, fontFamily: 'Consolas, monospace' };
 
     function fmtTime(ms) {
       if (!ms) return '—';
@@ -117,17 +147,52 @@ window.__ModuleLoader__.load({
       return T.idle;
     }
 
+    /* gradient numbered circle shown at the left of every section */
+    function SectionNo({ n }) {
+      return h(
+        'span',
+        {
+          style: {
+            width: 22,
+            height: 22,
+            borderRadius: '50%',
+            background: GRAD_HEAD,
+            color: '#ffffff',
+            fontSize: 11,
+            fontWeight: 700,
+            display: 'inline-flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            flex: '0 0 auto',
+          },
+        },
+        String(n),
+      );
+    }
+
+    function SectionHead({ n, children, tail }) {
+      return h('div', { style: ROW }, h(SectionNo, { n }), h('h3', { style: SECTION_TITLE }, children), tail);
+    }
+
+    const BADGE_TONES = {
+      [T.ok]: { bg: T.okBg, border: T.okBorder },
+      [T.warn]: { bg: T.warnBg, border: T.warnBorder },
+      [T.error]: { bg: T.errorBg, border: T.errorBorder },
+    };
     function Badge(props) {
+      const tone = BADGE_TONES[props.color] || { bg: 'transparent', border: T.borderStrong };
       return h(
         'span',
         {
           style: {
             fontSize: 11,
             lineHeight: '16px',
-            padding: '0 6px',
+            padding: '1px 8px',
             borderRadius: 999,
-            border: `1px solid ${props.color ?? T.border}`,
-            color: props.color ?? 'inherit',
+            border: `1px solid ${props.border ?? tone.border}`,
+            background: props.bg ?? tone.bg,
+            color: props.color ?? T.primarySoft,
+            fontWeight: 600,
             whiteSpace: 'nowrap',
           },
         },
@@ -147,50 +212,61 @@ window.__ModuleLoader__.load({
           onClick: () => onChange(!checked),
           style: {
             font: 'inherit',
-            fontSize: 12,
+            fontSize: 11,
+            fontWeight: 600,
             cursor: 'pointer',
-            width: 46,
-            height: 22,
+            width: 40,
+            height: 20,
             borderRadius: 999,
-            border: `1px solid ${checked ? T.ok : T.border}`,
-            background: checked ? `${T.ok}33` : 'transparent',
-            color: checked ? T.ok : T.secondary,
+            border: `1px solid ${checked ? T.okBorder : T.border}`,
+            background: checked ? T.okBg : T.bg2,
+            color: checked ? T.ok : T.muted,
             textAlign: 'center',
             padding: 0,
-            lineHeight: '20px',
+            lineHeight: '18px',
           },
         },
         checked ? '开' : '关',
       );
     }
 
-    function StatTile({ label, value, hint }) {
+    function StatTile({ label, value, hint, color }) {
       return h(
         'div',
         {
           style: {
             border: `1px solid ${T.border}`,
-            borderRadius: 8,
-            padding: '8px 10px',
+            borderRadius: 9,
+            padding: '10px 12px',
             display: 'flex',
             flexDirection: 'column',
-            gap: 2,
+            gap: 3,
             background: T.bg2,
           },
         },
-        h('span', { style: { ...MUTED, fontSize: 11 } }, label),
-        h('span', { style: { fontSize: 20, fontWeight: 600, lineHeight: '26px' } }, value),
-        hint ? h('span', { style: { ...MUTED, fontSize: 11 } }, hint) : null,
+        h('span', { style: { color: T.primarySoft, fontSize: 11 } }, label),
+        h('span', { style: { fontSize: 22, fontWeight: 700, lineHeight: '26px', color: color ?? T.text } }, value),
+        hint ? h('span', { style: { color: T.secondary, fontSize: 11 } }, hint) : null,
       );
     }
 
     function Field({ label, hint, children }) {
       return h(
         'div',
-        { style: { display: 'flex', flexDirection: 'column', gap: 4 } },
-        h('span', { style: { fontSize: 12, fontWeight: 500 } }, label),
+        {
+          style: {
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 4,
+            background: T.bg2,
+            border: `1px solid ${T.borderSoft}`,
+            borderRadius: 8,
+            padding: '8px 10px',
+          },
+        },
+        h('span', { style: { fontSize: 12, fontWeight: 500, color: T.textSoft } }, label),
         children,
-        hint ? h('span', { style: { ...MUTED, fontSize: 11 } }, hint) : null,
+        hint ? h('span', { style: { color: T.muted, fontSize: 11 } }, hint) : null,
       );
     }
 
@@ -303,18 +379,30 @@ window.__ModuleLoader__.load({
       return h(
         'div',
         { style: CARD },
-        h('div', { style: ROW }, h('h3', { style: SECTION_TITLE }, '概览'), h('span', { style: { flex: 1 } }), h(Badge, { color: state.tokenizer?.kind === 'jieba' ? T.ok : T.warn }, `分词 ${state.tokenizer?.kind ?? '?'}`), h(Badge, null, `schema v${state.schemaVersion ?? '?'}`)),
+        h(
+          SectionHead,
+          {
+            n: 1,
+            tail: h(
+              'span',
+              { style: { marginLeft: 'auto', display: 'flex', gap: 6, flexWrap: 'wrap' } },
+              h(Badge, { color: state.tokenizer?.kind === 'jieba' ? T.ok : T.warn }, `分词 ${state.tokenizer?.kind ?? '?'}`),
+              h(Badge, null, `schema v${state.schemaVersion ?? '?'}`),
+            ),
+          },
+          '概览',
+        ),
         h(
           'div',
           { style: GRID },
           h(StatTile, { label: '记忆', value: fmtNum(counts.memories), hint: `${fmtNum(counts.memories_active)} 条活跃` }),
           h(StatTile, { label: '技能', value: fmtNum(counts.skills), hint: `${fmtNum(counts.skills_active)} 个活跃` }),
-          h(StatTile, { label: '待批提案', value: fmtNum(counts.pending), hint: counts.pending ? '需要你拍板' : '队列为空' }),
+          h(StatTile, { label: '待批提案', value: fmtNum(counts.pending), hint: counts.pending ? '需要你拍板' : '队列为空', color: counts.pending ? T.warn : undefined }),
           h(StatTile, { label: '项目', value: fmtNum(counts.projects), hint: `${fmtNum(counts.audit_rows)} 条审计` }),
         ),
         h(
           'div',
-          { style: { ...MUTED, display: 'flex', flexDirection: 'column', gap: 3 } },
+          { style: { color: T.secondary, display: 'flex', flexDirection: 'column', gap: 3 } },
           h('span', null, `数据目录：${state.dataDir ?? '—'}`),
           h(
             'span',
@@ -338,7 +426,14 @@ window.__ModuleLoader__.load({
       return h(
         'div',
         { style: CARD },
-        h('div', { style: ROW }, h('h3', { style: SECTION_TITLE }, `待批队列（${rows.length}）`), h('span', { style: { ...MUTED, flex: 1 } }, '低危自动落库后不会再出现在这里；高/中危在会话里会直接弹原生确认。')),
+        h(
+          SectionHead,
+          {
+            n: 2,
+            tail: h('span', { style: { color: T.muted, fontSize: 11 } }, '低危自动落库后不会再出现在这里；高/中危在会话里会直接弹原生确认。'),
+          },
+          `待批队列（${rows.length}）`,
+        ),
         rows.length === 0
           ? h('span', { style: MUTED }, '队列为空。')
           : rows.map((row) =>
@@ -348,10 +443,10 @@ window.__ModuleLoader__.load({
                 h(
                   'div',
                   { style: { minWidth: 0, display: 'flex', alignItems: 'center', gap: 8 } },
-                  h('span', { style: { ...MUTED, minWidth: 18 } }, `${row.index}.`),
+                  h('span', { style: { color: T.muted, minWidth: 18 } }, `${row.index}.`),
                   h(Badge, { color: riskColor(row.risk) }, RISK_LABEL[row.risk] ?? row.risk),
-                  h('span', { style: { fontSize: 12, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, row.summary),
-                  h('span', { style: { ...MUTED, fontSize: 11 } }, fmtTime(state.now - row.ageMinutes * 60_000)),
+                  h('span', { style: { color: T.text, fontSize: 12, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, row.summary),
+                  h('span', { style: { color: T.muted, fontSize: 11 } }, fmtTime(state.now - row.ageMinutes * 60_000)),
                 ),
                 h(
                   'div',
@@ -376,7 +471,7 @@ window.__ModuleLoader__.load({
       return h(
         'div',
         { style: CARD },
-        h('h3', { style: SECTION_TITLE }, `技能（${rows.length}）`),
+        h(SectionHead, { n: 3 }, `技能（${rows.length}）`),
         rows.length === 0
           ? h('span', { style: MUTED }, '还没有技能。重复做几次同类任务，或直接让 Agent 提交技能草案。')
           : rows.map((row) =>
@@ -389,15 +484,15 @@ window.__ModuleLoader__.load({
                   h(
                     'div',
                     { style: ROW },
-                    h('span', { style: { fontSize: 12, fontWeight: 500 } }, row.name),
+                    h('span', { style: { color: T.text, fontSize: 12, fontWeight: 600 } }, row.name),
                     h(Badge, null, `v${row.version}`),
                     row.pinned ? h(Badge, { color: T.warn }, '已固定') : null,
                   ),
-                  row.description ? h('span', { style: { ...MUTED, fontSize: 11, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, row.description) : null,
-                  h('span', { style: { ...MUTED, fontSize: 11 } }, `调用 ${fmtNum(row.calls)} 次 · 成功 ${fmtNum(row.successes)} · 失败 ${fmtNum(row.failures)} · ${fmtTime(row.updatedAt)}`),
+                  row.description ? h('span', { style: { color: T.muted, fontSize: 11, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, row.description) : null,
+                  h('span', { style: { color: T.muted, fontSize: 11 } }, `调用 ${fmtNum(row.calls)} 次 · 成功 ${fmtNum(row.successes)} · 失败 ${fmtNum(row.failures)} · ${fmtTime(row.updatedAt)}`),
                 ),
                 row.version > 1
-                  ? h('button', { type: 'button', style: BTN, disabled: busy, onClick: () => act({ action: 'rollback-skill', name: row.name, version: row.version - 1 }) }, `回滚到 v${row.version - 1}`)
+                  ? h('button', { type: 'button', style: { ...BTN, borderColor: T.accent, color: T.accentSoft }, disabled: busy, onClick: () => act({ action: 'rollback-skill', name: row.name, version: row.version - 1 }) }, `回滚到 v${row.version - 1}`)
                   : null,
               ),
             ),
@@ -409,7 +504,14 @@ window.__ModuleLoader__.load({
       return h(
         'div',
         { style: CARD },
-        h('div', { style: ROW }, h('h3', { style: SECTION_TITLE }, `记忆（${rows.length}）`), h('span', { style: { ...MUTED, flex: 1 } }, '按热度排序；归档后不再注入，但可在记忆库里找回。')),
+        h(
+          SectionHead,
+          {
+            n: 4,
+            tail: h('span', { style: { color: T.muted, fontSize: 11 } }, '按热度排序；归档后不再注入，但可在记忆库里找回。'),
+          },
+          `记忆（${rows.length}）`,
+        ),
         rows.length === 0
           ? h('span', { style: MUTED }, '还没有记忆。让 Agent 记录事实、决策或踩坑经验即可。')
           : rows.map((row) =>
@@ -420,8 +522,8 @@ window.__ModuleLoader__.load({
                   'div',
                   { style: { minWidth: 0, display: 'flex', alignItems: 'center', gap: 8 } },
                   h(Badge, null, row.kind),
-                  h('span', { style: { fontSize: 12, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, row.title),
-                  h('span', { style: { ...MUTED, fontSize: 11 } }, `命中 ${fmtNum(row.hits)} · ${fmtTime(row.updatedAt)}`),
+                  h('span', { style: { color: T.text, fontSize: 12, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, row.title),
+                  h('span', { style: { color: T.muted, fontSize: 11 } }, `命中 ${fmtNum(row.hits)} · ${fmtTime(row.updatedAt)}`),
                   row.pinned ? h(Badge, { color: T.warn }, '固定') : null,
                 ),
                 h('button', { type: 'button', style: BTN, disabled: busy, onClick: () => act({ action: 'archive-memory', id: row.id }) }, '归档'),
@@ -443,6 +545,7 @@ window.__ModuleLoader__.load({
       { path: 'approval.mode', label: '审批档位', type: 'select', options: [['tiered', '分级（推荐）'], ['all', '全部人工'], ['none', '全部自动']] },
       { path: 'approval.lowRiskAuto', label: '低危自动落库', type: 'switch', hint: '踩坑记忆、归档不需要再批准' },
       { path: 'approval.mediumRequiresConfirm', label: '中危需确认', type: 'switch' },
+      { path: 'composer.dockEnabled', label: '会话审批按钮', type: 'switch', hint: '关掉后输入框下方不再显示 Evolve 快捷按钮' },
       { path: 'ledger.enabled', label: 'Token 账本', type: 'switch' },
       { path: 'ledger.compressToolOutputs', label: '压缩工具输出', type: 'switch' },
       { path: 'sync.enabled', label: '多设备同步', type: 'switch' },
@@ -464,7 +567,14 @@ window.__ModuleLoader__.load({
       return h(
         'div',
         { style: CARD },
-        h('div', { style: ROW }, h('h3', { style: SECTION_TITLE }, '设置'), h('span', { style: { ...MUTED, flex: 1 } }, '保存后写回 profile 的 cordis.patch.yml，插件会自动重启一次。')),
+        h(
+          SectionHead,
+          {
+            n: 5,
+            tail: h('span', { style: { color: T.muted, fontSize: 11 } }, '保存后写回 profile 的 cordis.patch.yml，插件会自动重启一次。'),
+          },
+          `设置（${SETTINGS_FIELDS.length} 项）`,
+        ),
         h(
           'div',
           { style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(230px, 1fr))', gap: 10 } },
@@ -547,13 +657,13 @@ window.__ModuleLoader__.load({
       return h(
         'div',
         { style: CARD },
-        h('div', { style: { ...MUTED, fontSize: 12 } }, '上面的面板就是这些命令的图形版。想用键盘时：'),
+        h(SectionHead, { n: 6, tail: h('span', { style: { color: T.muted, fontSize: 11 } }, '面板就是命令的图形版，想用键盘时：') }, '帮助'),
         h('div', { style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(300px, 1fr))', gap: 6 } },
-          ...commands.map(([cmd, desc]) => h('div', { key: cmd, style: { fontSize: 12 } }, h('code', null, cmd), h('span', { style: MUTED }, ` — ${desc}`))),
+          ...commands.map(([cmd, desc]) => h('div', { key: cmd, style: { fontSize: 12, color: T.textSoft } }, h('code', { style: CODE }, cmd), h('span', { style: MUTED }, ` — ${desc}`))),
         ),
-        h('div', { style: { ...MUTED, fontSize: 12, marginTop: 4 } }, 'Agent 侧工具（面板里的操作走的是同一套 Host 逻辑）：'),
+        h('div', { style: { color: T.muted, fontSize: 12, marginTop: 4 } }, 'Agent 侧工具（面板里的操作走的是同一套 Host 逻辑）：'),
         h('div', { style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(300px, 1fr))', gap: 6 } },
-          ...tools.map(([tool, desc]) => h('div', { key: tool, style: { fontSize: 12 } }, h('code', null, tool), h('span', { style: MUTED }, ` — ${desc}`))),
+          ...tools.map(([tool, desc]) => h('div', { key: tool, style: { fontSize: 12, color: T.textSoft } }, h('code', { style: CODE }, tool), h('span', { style: MUTED }, ` — ${desc}`))),
         ),
       );
     }
@@ -569,7 +679,7 @@ window.__ModuleLoader__.load({
         return h(
           'div',
           { style: PANEL },
-          h('span', { style: { ...MUTED, fontSize: 13 } }, 'Evolve 面板未连接（插件可能正在重启，或当前 profile 没有 Web 服务）。'),
+          h('span', { style: { color: T.secondary, fontSize: 13 } }, 'Evolve 面板未连接（插件可能正在重启，或当前 profile 没有 Web 服务）。'),
           h('button', { type: 'button', style: BTN, onClick: () => panel.load() }, '重试'),
         );
       }
@@ -582,8 +692,19 @@ window.__ModuleLoader__.load({
         { style: PANEL },
         h(
           'div',
-          { style: { display: 'flex', alignItems: 'center', gap: 10 } },
-          h('h2', { style: { margin: 0, fontSize: 16 } }, 'Evolve · 记忆与技能'),
+          {
+            style: {
+              display: 'flex',
+              alignItems: 'center',
+              gap: 10,
+              background: T.bg2,
+              border: `1px solid ${T.border}`,
+              borderRadius: 12,
+              padding: '10px 14px',
+            },
+          },
+          h('span', { style: { width: 4, height: 22, borderRadius: 2, background: GRAD_HEAD } }),
+          h('h2', { style: { margin: 0, fontSize: 17, fontWeight: 700, color: T.text } }, 'Evolve · 记忆与技能'),
           h('span', { style: { flex: 1 } }),
           panel.notice ? h('span', { style: { color: T.ok, fontSize: 12 } }, panel.notice) : null,
           panel.error ? h('span', { style: { color: T.error, fontSize: 12 } }, panel.error) : null,
@@ -602,36 +723,68 @@ window.__ModuleLoader__.load({
     /* composer chips                                                     */
     /* ------------------------------------------------------------------ */
     const CHIPS = [
-      { id: 'queue', label: '队列', draft: '/evolve' },
-      { id: 'approve-1', label: '批准 #1', draft: '/evolve 1' },
-      { id: 'approve-2', label: '批准 #2', draft: '/evolve 2' },
-      { id: 'reject-1', label: '拒绝 #1', draft: '/evolve reject 1' },
-      { id: 'status', label: '状态', draft: '/evolve status' },
+      { id: 'queue', label: '队列', draft: '/evolve', tone: 'info' },
+      { id: 'approve-1', label: '批准 #1', draft: '/evolve 1', tone: 'ok' },
+      { id: 'approve-2', label: '批准 #2', draft: '/evolve 2', tone: 'info' },
+      { id: 'reject-1', label: '拒绝 #1', draft: '/evolve reject 1', tone: 'error' },
+      { id: 'status', label: '状态', draft: '/evolve status', tone: 'info' },
     ];
+
+    const CHIP_TONES = {
+      info: { color: T.primarySoft, border: T.borderStrong, bg: T.bg0 },
+      ok: { color: T.ok, border: T.okBorder, bg: T.okBg },
+      error: { color: T.error, border: T.errorBorder, bg: T.bg0 },
+    };
+    function chipStyleFor(tone) {
+      const t = CHIP_TONES[tone] || CHIP_TONES.info;
+      return {
+        font: 'inherit',
+        fontSize: 12,
+        fontWeight: 600,
+        cursor: 'pointer',
+        padding: '3px 12px',
+        borderRadius: 999,
+        border: `1px solid ${t.border}`,
+        background: t.bg,
+        color: t.color,
+        whiteSpace: 'nowrap',
+      };
+    }
 
     const dockRowStyle = {
       display: 'flex',
       alignItems: 'center',
-      gap: '6px',
-      padding: '2px 8px',
-      fontSize: '12px',
-      color: 'var(--dsw-alias-text-secondary, inherit)',
+      gap: 6,
+      padding: '5px 10px',
+      borderRadius: 10,
+      background: T.bg3,
+      border: `1px solid ${T.border}`,
     };
-
-    const chipStyle = {
-      font: 'inherit',
-      cursor: 'pointer',
-      padding: '1px 8px',
-      borderRadius: '999px',
-      border: '1px solid var(--dsw-alias-border-neutral, rgba(127,127,127,0.35))',
-      background: 'transparent',
-      color: 'inherit',
-    };
+    const DOCK_LABEL = { color: T.secondary, fontSize: 12, fontWeight: 600, marginRight: 2 };
 
     function EvolveDock(props) {
       const actions = props && props.inputActions;
       const setDraft = actions && typeof actions.setDraft === 'function' ? actions.setDraft : null;
-      if (!setDraft) return null;
+      const [dockEnabled, setDockEnabled] = React.useState(true);
+
+      // The dock follows the same snapshot as the settings panel. A failed or
+      // unfinished fetch keeps it visible (opt-out, never opt-in), so a brief
+      // Host hiccup never silently hides the approval controls.
+      React.useEffect(() => {
+        let alive = true;
+        fetch(STATE_ROUTE, { headers: { accept: 'application/json' } })
+          .then((response) => (response.ok ? response.json() : null))
+          .then((payload) => {
+            if (!alive || !payload || !payload.ok) return;
+            setDockEnabled(payload.config?.['composer.dockEnabled'] !== false);
+          })
+          .catch(() => {});
+        return () => {
+          alive = false;
+        };
+      }, []);
+
+      if (!setDraft || !dockEnabled) return null;
 
       const send = (draft) => {
         try {
@@ -644,9 +797,9 @@ window.__ModuleLoader__.load({
       return h(
         'div',
         { style: dockRowStyle, 'data-evolve': 'dock' },
-        h('span', { style: { opacity: 0.65 } }, 'Evolve'),
+        h('span', { style: DOCK_LABEL }, 'Evolve'),
         ...CHIPS.map((chip) =>
-          h('button', { key: chip.id, type: 'button', title: chip.draft, style: chipStyle, onClick: () => send(chip.draft) }, chip.label),
+          h('button', { key: chip.id, type: 'button', title: chip.draft, style: chipStyleFor(chip.tone), onClick: () => send(chip.draft) }, chip.label),
         ),
       );
     }

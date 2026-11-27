@@ -40,6 +40,7 @@ const CONFIG_RULES = {
   'approval.mode': { type: 'string', oneOf: ['tiered', 'all', 'none'] },
   'approval.lowRiskAuto': { type: 'boolean' },
   'approval.mediumRequiresConfirm': { type: 'boolean' },
+  'composer.dockEnabled': { type: 'boolean' },
   'ledger.enabled': { type: 'boolean' },
   'ledger.compressToolOutputs': { type: 'boolean' },
   'sync.enabled': { type: 'boolean' },

@@ -15,6 +15,12 @@ test('config: defaults are stable and independent between normalisations', () =>
   assert.equal(a.approval.highRisk, 'always-ask');
 });
 
+test('config: the composer dock is on by default and can be turned off explicitly', () => {
+  assert.equal(DEFAULT_CONFIG.composer.dockEnabled, true);
+  assert.equal(normalizeConfig({}).composer.dockEnabled, true);
+  assert.equal(normalizeConfig({ composer: { dockEnabled: false } }).composer.dockEnabled, false);
+});
+
 test('config: deep merge keeps nested defaults', () => {
   const merged = mergeConfig(DEFAULT_CONFIG, { recall: { bm25Pool: 9 } });
   assert.equal(merged.recall.bm25Pool, 9);

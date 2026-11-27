@@ -114,6 +114,32 @@ test('client: a throwing draft API is contained', () => {
   assert.doesNotThrow(() => button.props.onClick());
 });
 
+test('client: the composer dock hides when composer.dockEnabled is false', async () => {
+  const { registrations } = mount();
+  const Dock = find(registrations, 'conversation.composer.dock').component;
+  const originalUseState = React.useState;
+  const originalUseEffect = React.useEffect;
+  const originalFetch = globalThis.fetch;
+  let dockEnabled = true;
+  React.useState = () => [dockEnabled, (next) => { dockEnabled = next; }];
+  React.useEffect = (effect) => { effect(); };
+  globalThis.fetch = async () => ({
+    ok: true,
+    json: async () => ({ ok: true, config: { 'composer.dockEnabled': false } }),
+  });
+  try {
+    const props = { inputActions: { setDraft() {} } };
+    assert.ok(Dock(props), 'visible before the snapshot arrives');
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.equal(Dock(props), null, 'hidden after the snapshot opts out');
+  } finally {
+    React.useState = originalUseState;
+    React.useEffect = originalUseEffect;
+    if (originalFetch === undefined) delete globalThis.fetch;
+    else globalThis.fetch = originalFetch;
+  }
+});
+
 test('client: the settings panel renders an offline notice before the first snapshot', () => {
   const { registrations } = mount();
   const Panel = find(registrations, 'settings.section').component;

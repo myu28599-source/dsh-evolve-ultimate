@@ -106,6 +106,9 @@ export const DEFAULT_CONFIG = {
     highRisk: 'always-ask',
     numericHotkeys: true,
   },
+  composer: {
+    dockEnabled: true,
+  },
   security: {
     threatScan: true,
     maxWritesPerTurn: 20,
