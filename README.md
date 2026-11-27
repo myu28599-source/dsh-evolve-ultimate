@@ -23,7 +23,7 @@ Persistent, self-maintaining memory and skills for DeepSeek Harness agents. Cros
 - 🚦 **敢让它学，因为随时可收。** 所有记忆/技能变更走**分级审批**：低风险可配置自动落库；中/高危在开着的会话里**弹出原生审批选项**当场拍板（`allowed-once` 立即生效、拒绝立即驳回），无会话时落编号队列等你 `/evolve` 处理；物理删除永远要人工确认。每一次应用、拒绝、回滚都写审计行，**除物理删除外全部可回滚**。
 - 💸 **检索 0 token，成本可预期。** 召回走 FTS5/BM25 + bigram 倒排 RRF 融合，**不调用任何模型**；中文用 `@node-rs/jieba` 预分词，缺包自动降级 bigram。可选的语义"精读"默认 10 RPM 预算，限流或失败一律确定性降级——**不依赖第二个模型、不产生额外账单**。
 - ⏰ **兜底不赌运气。** 会话结束复盘之外，还有一个独立的 45 分钟低频调度器：扫未复盘会话、积压提案、记忆衰减、技能体检。队列落盘、幂等、可暂停——你关机漏掉的复盘，开机后自动补上。
-- 🔒 **隐私写在架构里。** 单个本地 SQLite（`node:sqlite`，零原生编译），无遥测、无外部请求、无凭据读取；数据在你自己的 profile 目录里，搬走即全部带走。
+- 🔒 **隐私写在架构里。** 单个本地 SQLite（`node:sqlite`，零原生编译），插件运行时无遥测、无外部请求、无凭据读取；数据默认在 `${DSH_PROFILE_DIR}/.dsh-evolve-ultimate/`，宿主未提供 `DSH_PROFILE_DIR` 时回落 `~/.dsh-evolve-ultimate/`。要「搬走 profile 就带走全部数据」，把 `dataDir` 显式配置到 profile 目录内即可。
 
 ## 工作原理（30 秒版）
 
@@ -89,7 +89,7 @@ git clone https://github.com/myu28599-source/dsh-evolve-ultimate.git
 
 | 组 | 关键项 |
 |---|---|
-| 根 | `enabled`、`dataDir`（默认 `$DSH_PROFILE_DIR/.dsh-evolve-ultimate`） |
+| 根 | `enabled`、`dataDir`（默认 `$DSH_PROFILE_DIR/.dsh-evolve-ultimate`；宿主无该变量时回落 `~/.dsh-evolve-ultimate`） |
 | 召回 | `recall.enabled`、`bm25Pool`、`bigramPool`、`rrfK`、`tokenizer`（`jieba`/`bigram`） |
 | 注入 | `inject.budgetChars`、`hardCapChars`、`maxItems`、`tiers`、`stablePrefix` |
 | 精读 | `auxModel: agnes/agnes-3.0-flash`、`auxFallback: deterministic`、`auxRateLimitRpm: 10`、`maxCandidates` |

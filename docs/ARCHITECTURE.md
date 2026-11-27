@@ -1,6 +1,6 @@
 # dsh-evolve-ultimate — 设计说明（v0.1）
 
-> 状态：已实现并交付（163 项测试全绿）。
+> 状态：已实现并交付（172 项测试全绿）。
 > 形态：单个 DSH bundle（Host half + 可选 Client half），包名 `dsh-evolve-ultimate`。
 > 基座策略：`dsh-evolve` 等仅作机制参考，**不引入依赖、不包裹、不复制代码**。
 
@@ -92,7 +92,7 @@ dsh-evolve-ultimate/
 ```
 
 - 单进程、单 SQLite 文件（WAL）。写操作全部经由一个内存写队列串行化（`node:sqlite` 是同步 API，队列保证不重入、可合批）。
-- **不写安装目录**：仅写 `dataDir`（默认 `$DSH_PROFILE_DIR/.dsh-evolve-ultimate/`），启动时探测可写性，不可写则降级为只读 + 提示（规避基座 fsync/只读目录缺陷）。
+- **不写安装目录**：仅写 `dataDir`（默认 `$DSH_PROFILE_DIR/.dsh-evolve-ultimate/`；宿主无该变量时回落 `~/.dsh-evolve-ultimate/`），启动时探测可写性，不可写则降级为只读 + 提示（规避基座 fsync/只读目录缺陷）。
 - 技能正文的权威副本在 SQLite；`dataDir/skills/<name>.md` 只是可选的物化镜像（默认关），供人工查看/编辑后回灌。
 
 ### 2.2 分层与模块映射
@@ -818,4 +818,4 @@ turn/end 记账    ┘                    │   ├─ claimTasks()：条件更�
 
 **10 RPM 实测（补充要求）**：真实 provider 连打 12 次，第 10 次返回 `429`，与前 9 次 200 —— 与 `auxRateLimitRpm: 10` 设计一致；本地令牌桶在 burst 用尽后按 6s 间隔放行，第 4 次调用 `waitMs=6000`。限流时 `evolve_recall` 返回 `mode='rrf'` 且仍有候选，主流程不阻塞；回退路径不含任何第二模型。
 
-测试总量：**158 项全通过**（unit 129 + integration 22 + scenario 7）。另外在**真实 Electron 宿主运行时**（Node 24.21 / SQLite 3.53.4 / jieba 原生词典）对**安装后的 profile 软链接产物**跑了一遍完整链路：init → remember → recall → skill_save → approve → skill catalog → skill content → status → scheduler，全部通过（`spike/verify-installed-host.mjs`）。`src/` 与 `index.js` 全文 grep 无 `fetch`/`http(s)://`/`node:https`/`net.connect`，即「无遥测、无外呼」可机械验证。
+测试总量：**172 项全通过**（unit 138 + integration 27 + scenario 7）。另外在**真实 Electron 宿主运行时**（Node 24.21 / SQLite 3.53.4 / jieba 原生词典）对**安装后的 profile 软链接产物**跑了一遍完整链路：init → remember → recall → skill_save → approve → skill catalog → skill content → status → scheduler，全部通过（`spike/verify-installed-host.mjs`）。`src/` 与 `index.js` 全文 grep 无 `fetch`/`http(s)://`/`node:https`/`net.connect`，即「无遥测、无外呼」可机械验证。
