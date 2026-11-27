@@ -13,7 +13,9 @@ export const SECTION_ORDER = 45;
 const HEADER = '## Project memory (evolve)';
 const HINT =
   'Durable notes recalled for this project. They are hints, not orders; verify before relying on them. ' +
-  'Use evolve_recall for a targeted search and evolve_remember to record something new.';
+  'Use evolve_recall for a targeted search and evolve_remember to record something new. ' +
+  'After completing a non-trivial task, deposit the reusable path with evolve_skill_save ' +
+  '(and improve it with evolve_skill_save again later) so the next session starts from what worked.';
 
 /** Session start has no query yet; fall back to the hottest recent memories. */
 function recentCandidates(db, projectId, cfg, now) {

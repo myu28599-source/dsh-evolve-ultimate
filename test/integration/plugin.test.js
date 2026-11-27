@@ -87,6 +87,8 @@ test('plugin: a memory written in one session is injected into the next session'
     const text = app.sections.get('evolve-memory').text();
     assert.match(text, /构建产物目录固定在 dist/);
     assert.match(text, /Project memory/);
+    // The hint must nudge the model to deposit successful paths as skills.
+    assert.match(text, /deposit the reusable path with evolve_skill_save/);
   } finally {
     await app.close();
   }
