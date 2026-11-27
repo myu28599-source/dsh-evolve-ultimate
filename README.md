@@ -16,6 +16,7 @@
 > **182 项测试全绿**：unit 148 / integration 27 / scenario 7，`npm test` 约 2.3 秒。
 
 📖 **[完整设计说明](docs/ARCHITECTURE.md)** —— 数据模型 / 事件钩子 / 配置全表 / 失败降级 / 实现状态。
+🧪 **[实效实测](docs/EFFICACY.md)** —— 不用测试桩直驱真实引擎：改述查询 12/12 top1、注入预算、自动沉淀/回滚全链路、生产库证据（脱敏）。
 
 </div>
 
@@ -236,6 +237,7 @@ DeepSeek Harness (cordis)
 |---|---|
 | [docs/ 索引](docs/README.md) | 文档归域规则 · 本仓全部文档入口 |
 | **[PANEL](docs/PANEL.md)** | **设置页怎么用：六区块说明 / 会话 chips / 五个常见场景 / 报错处理** |
+| **[EFFICACY](docs/EFFICACY.md)** | **实效实测：召回 12/12 top1 / 注入预算 / 自动沉淀 / 回滚 / 生产库证据（脱敏）** |
 | [ARCHITECTURE](docs/ARCHITECTURE.md) | 能力矩阵 / 数据模型 DDL / 事件钩子 / 配置全表 / 降级矩阵 / 实现状态 |
 | [DETAIL](docs/DETAIL.md) | Plugin Manager 里显示的插件详情、使用方法与已知限制 |
 | [DELIVERY](docs/DELIVERY.md) | 各增量交付记录：变更清单 / 测试结果 / 已知风险 |

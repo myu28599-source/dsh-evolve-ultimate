@@ -312,3 +312,22 @@ cannot get property "approval" without inject
 **测试**：**182 项全过**（unit 148 + integration 27 + scenario 7），新增 7 项：`native-skills.test.js` 3 项（frontmatter、根目录来源、扫描去重），`panel.test.js` 4 项（发现开关、只读快照、导入/更新、永久删除闸门）。
 
 **已知限制**：DSH 原生技能没有统一 registry，`skill-manager.json` 的 `skillSources` 为空，插件不提供自动更新检查；「导入/更新版本」只把本地 SKILL.md 变更纳入 Evolve 的版本历史与回滚。永久删除仍无 trash 备份，不可回滚。
+
+---
+
+## 增量 9（实效实测报告，2026-11-27）
+
+**背景**：回答「这插件到底有没有用，是不是在吹牛」。不用测试桩，直接驱动真实引擎路径（`recall` / `buildInjection` / 信号 + 反思 / 提案审批），并把真实生产库只读拷贝核验。
+
+**新增 / 变化**：
+
+| 文件 | 内容 |
+|---|---|
+| `docs/EFFICACY.md`（新增） | 脱敏版实测报告：改述查询 12/12 top1（朴素子串基线 0/12）、注入预算验证（568/1401 字符 ≤ 2400 上限、pinned 强制保留）、冷启动 fallback、自动沉淀与回滚全链路、生产库只读证据、实事求是的边界（小语料 / deep 与 jieba 通道未测 / 反思层为规则式） |
+| `spike/efficacy-test.mjs`（新增） | 可复现实测脚本：真实引擎召回 / 注入 / 自动沉淀 / 回滚 + 生产库只读核验；生产库目录缺省取 `%USERPROFILE%\.dsh-evolve-ultimate`，不含机器特定路径 |
+| `docs/README.md` | 目录树、面向使用者表、spike 登记表各加一行 |
+| `README.md` / `README.en.md` | 顶部链接与文档地图各加一行 EFFICACY |
+
+**关键实测读数**（详见 EFFICACY.md）：改述查询 12/12 top1；36 条种子中 16 条近重复被 `remember()` 自动合并（去重为真）；生产库 3 项目 / 6 记忆 / 6 提案（含一次真实 rolled_back）/ audit 30 行；真实库冷启动注入 4 条 1401 字符 ≤ 上限。
+
+**代码零改动**：本增量只加文档与验证脚本，`package.json` 未动（spike 不在 `files` 里），测试读数维持 182。

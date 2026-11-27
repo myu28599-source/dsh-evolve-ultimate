@@ -16,6 +16,7 @@
 > **182 tests passing**: unit 148 / integration 27 / scenario 7.
 
 📖 **[Full design note](docs/ARCHITECTURE.md)** — data model, event hooks, configuration table, degradation matrix and implementation status.
+🧪 **[Efficacy test](docs/EFFICACY.md)** — real-engine test, no stubs: paraphrased queries 12/12 top-1, injection budget, auto-deposition/rollback end to end, production-DB evidence (sanitized).
 
 </div>
 
@@ -136,6 +137,7 @@ The panel, native dialog and slash commands all call the same Host decision func
 |---|---|
 | [docs/ index](docs/README.md) | Document domains and every entry point |
 | **[PANEL](docs/PANEL.md)** | **Settings page walkthrough: six sections, composer chips, five scenarios, error handling** |
+| **[EFFICACY](docs/EFFICACY.md)** | **Efficacy test: recall 12/12 top-1, injection budget, auto-deposition, rollback, production-DB evidence (sanitized)** |
 | [ARCHITECTURE](docs/ARCHITECTURE.md) | Capability matrix, DDL, hooks, full config list, degradation matrix, implementation status |
 | [DETAIL](docs/DETAIL.md) | Plugin Manager detail copy, usage and known limits |
 | [DELIVERY](docs/DELIVERY.md) | Incremental delivery notes: changes, tests, risks |
