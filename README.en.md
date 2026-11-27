@@ -19,6 +19,8 @@
 
 </div>
 
+![Closed-loop overview](docs/images/hero-banner.svg)
+
 **dsh-evolve-ultimate is a working self-maintenance layer for an Agent.** It writes project facts, pitfalls and decisions into one local SQLite database, brings relevant memories back on the *first turn* of the next session, and turns repeated work into skill drafts that only take effect after you approve them. What gets stored, changed or rejected is decided by deterministic rules; every change leaves an audit row and almost everything can be rolled back. It does not train a model, and it does not call a model for retrieval.
 
 > **Where do I start?** Open **Settings → Evolve** (or the bundle detail page) — the approval queue, skill versions, memory archive, parameter form and command sheet all live on one panel.
@@ -93,7 +95,26 @@ npm test        # 172 passing; npm install only needs optional @node-rs/jieba
 
 Keyboard users can type `/evolve` for the numbered queue, `/evolve 1` to approve, `/evolve reject 2` to reject, `/evolve rollback 1` to undo, `/evolve status` for a health snapshot, plus `scheduler` and `sync` subcommands.
 
-## 🖥️ The panel is not a second approval path
+## 🖥️ Using the settings panel
+
+Three entry points, one panel: **Settings → Evolve**, the bundle config area on the Plugins page, and the compact approval chips below the conversation composer.
+
+![Six sections of the settings panel](docs/images/panel-settings.svg)
+
+*Redrawn from the real controls in `client.js`; every number, title and path in the image is sample data.*
+
+| Section | What you see | What you can do |
+|---|---|---|
+| ① Overview | Four counters, tokenizer badge, data dir, scheduler state | Pause / resume scheduling, run one scan now |
+| ② Approval queue | Numbered proposals with risk badges | Approve / reject; undo last applied change when empty |
+| ③ Skills | Versions, pin badge, call counters | Roll back to the previous version when `v>1` |
+| ④ Memories | Heat-sorted rows with kind badges | Archive (no longer injected, record kept) |
+| ⑤ Settings | 17 switches / numbers / selects | Save → write back to `cordis.patch.yml` → one plugin restart |
+| ⑥ Help | Slash commands and `evolve_*` tools | Copy into the composer to use the keyboard path |
+
+The composer chips **only fill the draft box** — they never send or approve on your behalf.
+
+![Approval chips](docs/images/panel-dock.svg)
 
 | Route | Purpose |
 |---|---|
@@ -108,6 +129,7 @@ The panel, native dialog and slash commands all call the same Host decision func
 | Go to | For |
 |---|---|
 | [docs/ index](docs/README.md) | Document domains and every entry point |
+| **[PANEL](docs/PANEL.md)** | **Settings page walkthrough: six sections, composer chips, five scenarios, error handling** |
 | [ARCHITECTURE](docs/ARCHITECTURE.md) | Capability matrix, DDL, hooks, full config list, degradation matrix, implementation status |
 | [DETAIL](docs/DETAIL.md) | Plugin Manager detail copy, usage and known limits |
 | [DELIVERY](docs/DELIVERY.md) | Incremental delivery notes: changes, tests, risks |

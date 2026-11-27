@@ -1,0 +1,92 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 560" width="1200" height="560" role="img" aria-label="会话输入框下方的 Evolve 审批 chips：点击后把命令填入草稿框，不直接执行">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0b1020"/>
+      <stop offset="1" stop-color="#151a3a"/>
+    </linearGradient>
+    <linearGradient id="head" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#5b8def"/>
+      <stop offset="1" stop-color="#a855f7"/>
+    </linearGradient>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#7dd3fc"/>
+    </marker>
+  </defs>
+
+  <rect x="0" y="0" width="1200" height="560" rx="20" fill="url(#bg)"/>
+  <rect x="40" y="34" width="4" height="26" rx="2" fill="url(#head)"/>
+  <text x="58" y="55" font-family="Microsoft YaHei, sans-serif" font-size="19" font-weight="700" fill="#ffffff">会话里的精简入口：审批 chips</text>
+  <text x="58" y="80" font-family="Microsoft YaHei, sans-serif" font-size="12" fill="#a9b6d8">注入在输入框下方 · 点击只填草稿，不会自动发送</text>
+
+  <!-- before -->
+  <rect x="40" y="106" width="500" height="222" rx="14" fill="#111936" stroke="#5b8def" stroke-opacity="0.35"/>
+  <text x="62" y="136" font-family="Microsoft YaHei, sans-serif" font-size="13" font-weight="600" fill="#dbe4ff">点击前</text>
+  <rect x="62" y="152" width="456" height="74" rx="10" fill="#0b1020" stroke="#7dd3fc" stroke-opacity="0.35"/>
+  <text x="78" y="182" font-family="Microsoft YaHei, sans-serif" font-size="12" fill="#6f7fa8">输入消息…</text>
+  <text x="78" y="208" font-family="Microsoft YaHei, sans-serif" font-size="11" fill="#4b5a82">（草稿框为空）</text>
+
+  <rect x="62" y="244" width="456" height="36" rx="9" fill="#151d38"/>
+  <text x="74" y="268" font-family="Microsoft YaHei, sans-serif" font-size="11" fill="#a9b6d8">Evolve</text>
+  <g font-family="Microsoft YaHei, sans-serif" font-size="11">
+    <rect x="128" y="250" width="52" height="24" rx="12" fill="#0b1020" stroke="#7dd3fc" stroke-opacity="0.5"/>
+    <text x="154" y="266" text-anchor="middle" fill="#93c5fd">队列</text>
+    <rect x="188" y="250" width="72" height="24" rx="12" fill="#0f2a1c" stroke="#2f9e44"/>
+    <text x="224" y="266" text-anchor="middle" fill="#7ee2a0">批准 #1</text>
+    <rect x="268" y="250" width="72" height="24" rx="12" fill="#0b1020" stroke="#7dd3fc" stroke-opacity="0.5"/>
+    <text x="304" y="266" text-anchor="middle" fill="#93c5fd">批准 #2</text>
+    <rect x="348" y="250" width="72" height="24" rx="12" fill="#0b1020" stroke="#e5484d" stroke-opacity="0.6"/>
+    <text x="384" y="266" text-anchor="middle" fill="#ff8a8f">拒绝 #1</text>
+    <rect x="428" y="250" width="52" height="24" rx="12" fill="#0b1020" stroke="#7dd3fc" stroke-opacity="0.5"/>
+    <text x="454" y="266" text-anchor="middle" fill="#93c5fd">状态</text>
+  </g>
+  <text x="62" y="306" font-family="Microsoft YaHei, sans-serif" font-size="11" fill="#6f7fa8">固定 5 个 chip，随会话输入框出现</text>
+
+  <!-- arrow -->
+  <path d="M 550 216 L 650 216" fill="none" stroke="#7dd3fc" stroke-width="2.5" marker-end="url(#arrow)"/>
+  <text x="600" y="204" text-anchor="middle" font-family="Microsoft YaHei, sans-serif" font-size="11" fill="#7dd3fc">点击</text>
+
+  <!-- after -->
+  <rect x="660" y="106" width="500" height="222" rx="14" fill="#111936" stroke="#2f9e44" stroke-opacity="0.4"/>
+  <text x="682" y="136" font-family="Microsoft YaHei, sans-serif" font-size="13" font-weight="600" fill="#dbe4ff">点击「批准 #1」后</text>
+  <rect x="682" y="152" width="456" height="74" rx="10" fill="#0b1020" stroke="#2f9e44" stroke-opacity="0.6"/>
+  <text x="698" y="182" font-family="Segoe UI, sans-serif" font-size="15" font-weight="600" fill="#7ee2a0">/evolve 1</text>
+  <text x="698" y="208" font-family="Microsoft YaHei, sans-serif" font-size="11" fill="#a9b6d8">填入草稿 · 由你确认后再发送</text>
+
+  <rect x="682" y="244" width="456" height="36" rx="9" fill="#151d38"/>
+  <text x="694" y="268" font-family="Microsoft YaHei, sans-serif" font-size="11" fill="#a9b6d8">Evolve</text>
+  <g font-family="Microsoft YaHei, sans-serif" font-size="11">
+    <rect x="748" y="250" width="52" height="24" rx="12" fill="#0b1020" stroke="#7dd3fc" stroke-opacity="0.5"/>
+    <text x="774" y="266" text-anchor="middle" fill="#93c5fd">队列</text>
+    <rect x="808" y="250" width="72" height="24" rx="12" fill="#0f2a1c" stroke="#2f9e44" stroke-width="2"/>
+    <text x="844" y="266" text-anchor="middle" fill="#7ee2a0">批准 #1</text>
+    <rect x="888" y="250" width="72" height="24" rx="12" fill="#0b1020" stroke="#7dd3fc" stroke-opacity="0.5"/>
+    <text x="924" y="266" text-anchor="middle" fill="#93c5fd">批准 #2</text>
+    <rect x="968" y="250" width="72" height="24" rx="12" fill="#0b1020" stroke="#e5484d" stroke-opacity="0.6"/>
+    <text x="1004" y="266" text-anchor="middle" fill="#ff8a8f">拒绝 #1</text>
+    <rect x="1048" y="250" width="52" height="24" rx="12" fill="#0b1020" stroke="#7dd3fc" stroke-opacity="0.5"/>
+    <text x="1074" y="266" text-anchor="middle" fill="#93c5fd">状态</text>
+  </g>
+  <text x="682" y="306" font-family="Microsoft YaHei, sans-serif" font-size="11" fill="#6f7fa8">命令由你亲自发出，chips 不替你做决定</text>
+
+  <!-- chip legend -->
+  <rect x="40" y="350" width="1120" height="130" rx="14" fill="#121936" stroke="#a855f7" stroke-opacity="0.3"/>
+  <text x="62" y="380" font-family="Microsoft YaHei, sans-serif" font-size="13" font-weight="700" fill="#d8b4fe">五个 chip 分别填什么</text>
+  <g font-family="Segoe UI, Microsoft YaHei, sans-serif" font-size="11.5" fill="#dbe4ff">
+    <text x="62" y="412">队列</text>
+    <text x="62" y="434" fill="#a9b6d8">→ /evolve · 打印编号队列</text>
+    <text x="270" y="412">批准 #1</text>
+    <text x="270" y="434" fill="#a9b6d8">→ /evolve 1</text>
+    <text x="440" y="412">批准 #2</text>
+    <text x="440" y="434" fill="#a9b6d8">→ /evolve 2</text>
+    <text x="610" y="412">拒绝 #1</text>
+    <text x="610" y="434" fill="#a9b6d8">→ /evolve reject 1</text>
+    <text x="790" y="412">状态</text>
+    <text x="790" y="434" fill="#a9b6d8">→ /evolve status · 健康快照</text>
+    <text x="990" y="412" font-weight="600" fill="#fbbf24">为什么只填草稿？</text>
+    <text x="990" y="434" fill="#a9b6d8">避免误触直接落库</text>
+    <text x="990" y="456" fill="#a9b6d8">保留你最后的确认权</text>
+  </g>
+
+  <text x="40" y="520" font-family="Microsoft YaHei, sans-serif" font-size="11" fill="#6f7fa8">dsh-evolve-ultimate · 会话 chips 示意（按 client.js 真实行为重绘）</text>
+</svg>

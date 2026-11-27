@@ -1,0 +1,287 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 1510" width="1200" height="1510" role="img" aria-label="dsh-evolve-ultimate 设置页界面示意：概览、待批队列、技能、记忆、设置表单、帮助六个区块，数据均为示例假数据">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0b1020"/>
+      <stop offset="1" stop-color="#151a3a"/>
+    </linearGradient>
+    <linearGradient id="head" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#5b8def"/>
+      <stop offset="1" stop-color="#a855f7"/>
+    </linearGradient>
+  </defs>
+
+  <rect x="0" y="0" width="1200" height="1510" rx="20" fill="url(#bg)"/>
+  <text x="40" y="42" font-family="Segoe UI, Microsoft YaHei, sans-serif" font-size="13" letter-spacing="2" fill="#93c5fd">DEMO · 示例数据，非真实记忆</text>
+
+  <!-- page header -->
+  <rect x="40" y="58" width="790" height="52" rx="12" fill="#1b2748" stroke="#5b8def" stroke-opacity="0.5"/>
+  <text x="62" y="91" font-family="Microsoft YaHei, sans-serif" font-size="19" font-weight="700" fill="#ffffff">Evolve · 记忆与技能</text>
+  <rect x="730" y="72" width="80" height="24" rx="6" fill="#0b1020" stroke="#7dd3fc" stroke-opacity="0.5"/>
+  <text x="770" y="89" text-anchor="middle" font-family="Microsoft YaHei, sans-serif" font-size="12" fill="#7dd3fc">刷新</text>
+
+  <!-- 1 overview -->
+  <rect x="40" y="126" width="790" height="188" rx="12" fill="#111936" stroke="#5b8def" stroke-opacity="0.35"/>
+  <circle cx="66" cy="154" r="12" fill="url(#head)"/>
+  <text x="66" y="159" text-anchor="middle" font-family="Segoe UI, sans-serif" font-size="11" font-weight="700" fill="#ffffff">1</text>
+  <text x="88" y="159" font-family="Microsoft YaHei, sans-serif" font-size="15" font-weight="600" fill="#ffffff">概览</text>
+  <rect x="700" y="142" width="58" height="22" rx="11" fill="#0f2a1c" stroke="#2f9e44"/>
+  <text x="729" y="157" text-anchor="middle" font-family="Microsoft YaHei, sans-serif" font-size="11" fill="#7ee2a0">jieba</text>
+  <rect x="766" y="142" width="52" height="22" rx="11" fill="#0b1020" stroke="#7dd3fc" stroke-opacity="0.5"/>
+  <text x="792" y="157" text-anchor="middle" font-family="Segoe UI, sans-serif" font-size="11" fill="#93c5fd">v4</text>
+
+  <g font-family="Microsoft YaHei, sans-serif">
+    <rect x="60" y="176" width="175" height="66" rx="9" fill="#1b2748"/>
+    <text x="74" y="196" font-size="11" fill="#93c5fd">记忆</text>
+    <text x="74" y="222" font-size="22" font-weight="700" fill="#ffffff">42</text>
+    <text x="122" y="222" font-size="11" fill="#a9b6d8">38 条活跃</text>
+
+    <rect x="247" y="176" width="175" height="66" rx="9" fill="#1b2748"/>
+    <text x="261" y="196" font-size="11" fill="#93c5fd">技能</text>
+    <text x="261" y="222" font-size="22" font-weight="700" fill="#ffffff">6</text>
+    <text x="283" y="222" font-size="11" fill="#a9b6d8">4 个活跃</text>
+
+    <rect x="434" y="176" width="175" height="66" rx="9" fill="#1b2748"/>
+    <text x="448" y="196" font-size="11" fill="#93c5fd">待批提案</text>
+    <text x="448" y="222" font-size="22" font-weight="700" fill="#fbbf24">2</text>
+    <text x="470" y="222" font-size="11" fill="#fbbf24">需要你拍板</text>
+
+    <rect x="621" y="176" width="190" height="66" rx="9" fill="#1b2748"/>
+    <text x="635" y="196" font-size="11" fill="#93c5fd">项目</text>
+    <text x="635" y="222" font-size="22" font-weight="700" fill="#ffffff">3</text>
+    <text x="657" y="222" font-size="11" fill="#a9b6d8">217 条审计</text>
+  </g>
+
+  <g font-family="Microsoft YaHei, Segoe UI, sans-serif" font-size="11.5" fill="#a9b6d8">
+    <text x="62" y="262">数据目录：~/.dsh-evolve-ultimate/</text>
+    <text x="62" y="281">调度器：运行中 · 每 45 分钟 · 最近 8 分钟前 · 下次 37 分钟后</text>
+    <text x="62" y="300">账本：1,284 次调用 · 输入 96,412 tokens · 命中缓存 31,208</text>
+  </g>
+  <rect x="620" y="252" width="102" height="22" rx="6" fill="#0b1020" stroke="#7dd3fc" stroke-opacity="0.5"/>
+  <text x="671" y="267" text-anchor="middle" font-family="Microsoft YaHei, sans-serif" font-size="11" fill="#7dd3fc">暂停巡检</text>
+  <rect x="620" y="282" width="112" height="22" rx="6" fill="#0b1020" stroke="#7dd3fc" stroke-opacity="0.5"/>
+  <text x="676" y="297" text-anchor="middle" font-family="Microsoft YaHei, sans-serif" font-size="11" fill="#7dd3fc">立即巡检一次</text>
+
+  <!-- 2 queue -->
+  <rect x="40" y="330" width="790" height="152" rx="12" fill="#111936" stroke="#5b8def" stroke-opacity="0.35"/>
+  <circle cx="66" cy="358" r="12" fill="url(#head)"/>
+  <text x="66" y="363" text-anchor="middle" font-family="Segoe UI, sans-serif" font-size="11" font-weight="700" fill="#ffffff">2</text>
+  <text x="88" y="363" font-family="Microsoft YaHei, sans-serif" font-size="15" font-weight="600" fill="#ffffff">待批队列（2）</text>
+  <text x="270" y="363" font-family="Microsoft YaHei, sans-serif" font-size="11" fill="#a9b6d8">低危自动落库；高/中危在会话里会直接弹原生确认</text>
+
+  <rect x="60" y="376" width="750" height="42" rx="8" fill="#1b2748"/>
+  <text x="76" y="402" font-family="Segoe UI, sans-serif" font-size="12" fill="#a9b6d8">1.</text>
+  <rect x="96" y="386" width="42" height="22" rx="11" fill="#3a1418" stroke="#e5484d"/>
+  <text x="117" y="401" text-anchor="middle" font-family="Microsoft YaHei, sans-serif" font-size="11" fill="#ff8a8f">高危</text>
+  <text x="150" y="402" font-family="Segoe UI, sans-serif" font-size="12" fill="#ffffff">skill_update: recover-flaky-build</text>
+  <text x="500" y="402" font-family="Microsoft YaHei, sans-serif" font-size="11" fill="#a9b6d8">8 分钟前</text>
+  <rect x="660" y="386" width="58" height="22" rx="6" fill="#0b1020" stroke="#7dd3fc"/>
+  <text x="689" y="401" text-anchor="middle" font-family="Microsoft YaHei, sans-serif" font-size="11" fill="#7dd3fc">批准</text>
+  <rect x="728" y="386" width="58" height="22" rx="6" fill="#0b1020" stroke="#7dd3fc" stroke-opacity="0.4"/>
+  <text x="757" y="401" text-anchor="middle" font-family="Microsoft YaHei, sans-serif" font-size="11" fill="#a9b6d8">拒绝</text>
+
+  <rect x="60" y="424" width="750" height="42" rx="8" fill="#1b2748"/>
+  <text x="76" y="450" font-family="Segoe UI, sans-serif" font-size="12" fill="#a9b6d8">2.</text>
+  <rect x="96" y="434" width="42" height="22" rx="11" fill="#3a2e10" stroke="#d9a400"/>
+  <text x="117" y="449" text-anchor="middle" font-family="Microsoft YaHei, sans-serif" font-size="11" fill="#fbbf24">中危</text>
+  <text x="150" y="450" font-family="Microsoft YaHei, sans-serif" font-size="12" fill="#ffffff">memory_update: API 版本约定</text>
+  <text x="500" y="450" font-family="Microsoft YaHei, sans-serif" font-size="11" fill="#a9b6d8">3 分钟前</text>
+  <rect x="660" y="434" width="58" height="22" rx="6" fill="#0b1020" stroke="#7dd3fc"/>
+  <text x="689" y="449" text-anchor="middle" font-family="Microsoft YaHei, sans-serif" font-size="11" fill="#7dd3fc">批准</text>
+  <rect x="728" y="434" width="58" height="22" rx="6" fill="#0b1020" stroke="#7dd3fc" stroke-opacity="0.4"/>
+  <text x="757" y="449" text-anchor="middle" font-family="Microsoft YaHei, sans-serif" font-size="11" fill="#a9b6d8">拒绝</text>
+
+  <!-- 3 skills -->
+  <rect x="40" y="498" width="790" height="132" rx="12" fill="#111936" stroke="#5b8def" stroke-opacity="0.35"/>
+  <circle cx="66" cy="526" r="12" fill="url(#head)"/>
+  <text x="66" y="531" text-anchor="middle" font-family="Segoe UI, sans-serif" font-size="11" font-weight="700" fill="#ffffff">3</text>
+  <text x="88" y="531" font-family="Microsoft YaHei, sans-serif" font-size="15" font-weight="600" fill="#ffffff">技能（6）</text>
+
+  <rect x="60" y="544" width="750" height="40" rx="8" fill="#1b2748"/>
+  <text x="76" y="569" font-family="Segoe UI, sans-serif" font-size="12" font-weight="600" fill="#ffffff">recover-flaky-build</text>
+  <rect x="216" y="553" width="30" height="20" rx="10" fill="#0b1020" stroke="#7dd3fc" stroke-opacity="0.5"/>
+  <text x="231" y="567" text-anchor="middle" font-family="Segoe UI, sans-serif" font-size="11" fill="#93c5fd">v3</text>
+  <text x="258" y="569" font-family="Microsoft YaHei, sans-serif" font-size="11" fill="#a9b6d8">调用 18 次 · 成功 16 · 失败 2 · 3 天前</text>
+  <rect x="690" y="553" width="102" height="20" rx="6" fill="#0b1020" stroke="#a855f7" stroke-opacity="0.7"/>
+  <text x="741" y="567" text-anchor="middle" font-family="Microsoft YaHei, sans-serif" font-size="11" fill="#d8b4fe">回滚到 v2</text>
+
+  <rect x="60" y="588" width="750" height="34" rx="8" fill="#1b2748"/>
+  <text x="76" y="610" font-family="Segoe UI, sans-serif" font-size="12" font-weight="600" fill="#ffffff">deploy-checklist</text>
+  <rect x="198" y="595" width="30" height="20" rx="10" fill="#0b1020" stroke="#7dd3fc" stroke-opacity="0.5"/>
+  <text x="213" y="609" text-anchor="middle" font-family="Segoe UI, sans-serif" font-size="11" fill="#93c5fd">v1</text>
+  <text x="240" y="610" font-family="Microsoft YaHei, sans-serif" font-size="11" fill="#a9b6d8">调用 4 次 · 成功 4 · 失败 0 · 昨天</text>
+
+  <!-- 4 memories -->
+  <rect x="40" y="646" width="790" height="132" rx="12" fill="#111936" stroke="#5b8def" stroke-opacity="0.35"/>
+  <circle cx="66" cy="674" r="12" fill="url(#head)"/>
+  <text x="66" y="679" text-anchor="middle" font-family="Segoe UI, sans-serif" font-size="11" font-weight="700" fill="#ffffff">4</text>
+  <text x="88" y="679" font-family="Microsoft YaHei, sans-serif" font-size="15" font-weight="600" fill="#ffffff">记忆（50）</text>
+  <text x="230" y="679" font-family="Microsoft YaHei, sans-serif" font-size="11" fill="#a9b6d8">按热度排序；归档后不再注入，但可在记忆库里找回</text>
+
+  <g font-family="Microsoft YaHei, sans-serif">
+    <rect x="60" y="692" width="750" height="30" rx="8" fill="#1b2748"/>
+    <rect x="72" y="698" width="62" height="18" rx="9" fill="#0b1020" stroke="#7dd3fc" stroke-opacity="0.4"/>
+    <text x="103" y="711" text-anchor="middle" font-size="10" fill="#93c5fd">pitfall</text>
+    <text x="146" y="711" font-size="11.5" fill="#ffffff">构建命令需带 --no-daemon</text>
+    <text x="470" y="711" font-size="11" fill="#a9b6d8">命中 12 · 2 天前</text>
+    <rect x="750" y="698" width="46" height="18" rx="5" fill="#0b1020" stroke="#7dd3fc" stroke-opacity="0.4"/>
+    <text x="773" y="711" text-anchor="middle" font-size="10" fill="#a9b6d8">归档</text>
+
+    <rect x="60" y="726" width="750" height="30" rx="8" fill="#1b2748"/>
+    <rect x="72" y="732" width="62" height="18" rx="9" fill="#0b1020" stroke="#7dd3fc" stroke-opacity="0.4"/>
+    <text x="103" y="745" text-anchor="middle" font-size="10" fill="#93c5fd">decision</text>
+    <text x="146" y="745" font-size="11.5" fill="#ffffff">API 版本固定为 v2</text>
+    <text x="470" y="745" font-size="11" fill="#a9b6d8">命中 7 · 5 天前</text>
+
+    <rect x="60" y="760" width="750" height="12" rx="4" fill="#1b2748" opacity="0.6"/>
+    <text x="80" y="770" font-size="10" fill="#a9b6d8">… 其余 47 条按热度排列</text>
+  </g>
+
+  <!-- 5 settings -->
+  <rect x="40" y="794" width="790" height="310" rx="12" fill="#111936" stroke="#5b8def" stroke-opacity="0.35"/>
+  <circle cx="66" cy="822" r="12" fill="url(#head)"/>
+  <text x="66" y="827" text-anchor="middle" font-family="Segoe UI, sans-serif" font-size="11" font-weight="700" fill="#ffffff">5</text>
+  <text x="88" y="827" font-family="Microsoft YaHei, sans-serif" font-size="15" font-weight="600" fill="#ffffff">设置（17 项）</text>
+  <text x="232" y="827" font-family="Microsoft YaHei, sans-serif" font-size="11" fill="#a9b6d8">保存后写回 cordis.patch.yml，插件自动重启一次</text>
+
+  <g font-family="Microsoft YaHei, sans-serif" font-size="10.5">
+    <!-- row 1 -->
+    <rect x="60" y="844" width="180" height="46" rx="7" fill="#1b2748"/>
+    <text x="70" y="861" fill="#dbe4ff">召回开关</text>
+    <rect x="196" y="853" width="36" height="18" rx="9" fill="#0f2a1c" stroke="#2f9e44"/>
+    <text x="214" y="866" text-anchor="middle" font-size="10" fill="#7ee2a0">开</text>
+
+    <rect x="248" y="844" width="180" height="46" rx="7" fill="#1b2748"/>
+    <text x="258" y="861" fill="#dbe4ff">注入预算（字符）</text>
+    <text x="258" y="880" fill="#93c5fd">2400</text>
+
+    <rect x="436" y="844" width="180" height="46" rx="7" fill="#1b2748"/>
+    <text x="446" y="861" fill="#dbe4ff">注入硬上限</text>
+    <text x="446" y="880" fill="#93c5fd">4000</text>
+
+    <rect x="624" y="844" width="188" height="46" rx="7" fill="#1b2748"/>
+    <text x="634" y="861" fill="#dbe4ff">兜底调度器</text>
+    <rect x="766" y="853" width="36" height="18" rx="9" fill="#0f2a1c" stroke="#2f9e44"/>
+    <text x="784" y="866" text-anchor="middle" font-size="10" fill="#7ee2a0">开</text>
+
+    <!-- row 2 -->
+    <rect x="60" y="898" width="180" height="46" rx="7" fill="#1b2748"/>
+    <text x="70" y="915" fill="#dbe4ff">巡检间隔（分钟）</text>
+    <text x="70" y="934" fill="#93c5fd">45</text>
+
+    <rect x="248" y="898" width="180" height="46" rx="7" fill="#1b2748"/>
+    <text x="258" y="915" fill="#dbe4ff">语义精读</text>
+    <text x="258" y="934" fill="#a9b6d8">关 · 仅 deep=true</text>
+
+    <rect x="436" y="898" width="180" height="46" rx="7" fill="#1b2748"/>
+    <text x="446" y="915" fill="#dbe4ff">精读 provider / 模型</text>
+    <text x="446" y="934" fill="#a9b6d8">（可选）</text>
+
+    <rect x="624" y="898" width="188" height="46" rx="7" fill="#1b2748"/>
+    <text x="634" y="915" fill="#dbe4ff">精读频控（RPM）</text>
+    <text x="634" y="934" fill="#93c5fd">30</text>
+
+    <!-- row 3 -->
+    <rect x="60" y="952" width="180" height="46" rx="7" fill="#1b2748"/>
+    <text x="70" y="969" fill="#dbe4ff">审批档位</text>
+    <text x="70" y="988" fill="#93c5fd">分级（推荐）</text>
+
+    <rect x="248" y="952" width="180" height="46" rx="7" fill="#1b2748"/>
+    <text x="258" y="969" fill="#dbe4ff">低危自动落库</text>
+    <rect x="384" y="961" width="36" height="18" rx="9" fill="#0f2a1c" stroke="#2f9e44"/>
+    <text x="402" y="974" text-anchor="middle" font-size="10" fill="#7ee2a0">开</text>
+
+    <rect x="436" y="952" width="180" height="46" rx="7" fill="#1b2748"/>
+    <text x="446" y="969" fill="#dbe4ff">中危需确认</text>
+    <rect x="572" y="961" width="36" height="18" rx="9" fill="#0f2a1c" stroke="#2f9e44"/>
+    <text x="590" y="974" text-anchor="middle" font-size="10" fill="#7ee2a0">开</text>
+
+    <rect x="624" y="952" width="188" height="46" rx="7" fill="#1b2748"/>
+    <text x="634" y="969" fill="#dbe4ff">Token 账本</text>
+    <rect x="762" y="961" width="36" height="18" rx="9" fill="#0f2a1c" stroke="#2f9e44"/>
+    <text x="780" y="974" text-anchor="middle" font-size="10" fill="#7ee2a0">开</text>
+  </g>
+
+  <rect x="60" y="1012" width="112" height="26" rx="7" fill="#0b1020" stroke="#5b8def" stroke-opacity="0.3"/>
+  <text x="116" y="1029" text-anchor="middle" font-family="Microsoft YaHei, sans-serif" font-size="11" fill="#a9b6d8">没有改动</text>
+  <rect x="182" y="1012" width="70" height="26" rx="7" fill="#0b1020" stroke="#7dd3fc" stroke-opacity="0.4"/>
+  <text x="217" y="1029" text-anchor="middle" font-family="Microsoft YaHei, sans-serif" font-size="11" fill="#a9b6d8">还原</text>
+  <text x="270" y="1029" font-family="Microsoft YaHei, sans-serif" font-size="10.5" fill="#a9b6d8">改动后才出现「保存 N 项」</text>
+
+  <!-- 6 help -->
+  <rect x="40" y="1120" width="790" height="152" rx="12" fill="#111936" stroke="#5b8def" stroke-opacity="0.35"/>
+  <circle cx="66" cy="1148" r="12" fill="url(#head)"/>
+  <text x="66" y="1153" text-anchor="middle" font-family="Segoe UI, sans-serif" font-size="11" font-weight="700" fill="#ffffff">6</text>
+  <text x="88" y="1153" font-family="Microsoft YaHei, sans-serif" font-size="15" font-weight="600" fill="#ffffff">帮助</text>
+  <text x="140" y="1153" font-family="Microsoft YaHei, sans-serif" font-size="11" fill="#a9b6d8">面板就是命令的图形版，想用键盘时：</text>
+
+  <g font-family="Segoe UI, Microsoft YaHei, sans-serif" font-size="11" fill="#dbe4ff">
+    <text x="62" y="1182">/evolve — 打印编号队列</text>
+    <text x="62" y="1204">/evolve 1 — 批准 #1</text>
+    <text x="62" y="1226">/evolve reject 2 — 拒绝 #2</text>
+    <text x="62" y="1248">/evolve status — 健康快照</text>
+    <text x="440" y="1182">/evolve rollback 1 — 撤销最近变更</text>
+    <text x="440" y="1204">/evolve scheduler [run|pause|resume]</text>
+    <text x="440" y="1226">/evolve sync [push|pull|rollback]</text>
+    <text x="440" y="1248">evolve_* — 9 个 Agent 工具</text>
+  </g>
+
+  <!-- right-side annotations -->
+  <rect x="850" y="126" width="310" height="1146" rx="16" fill="#121936" stroke="#a855f7" stroke-opacity="0.3"/>
+  <text x="874" y="158" font-family="Microsoft YaHei, sans-serif" font-size="14" font-weight="700" fill="#d8b4fe">每块看什么 / 做什么</text>
+
+  <g font-family="Microsoft YaHei, sans-serif" font-size="11.5" fill="#dbe4ff">
+    <text x="874" y="192" font-weight="600" fill="#7dd3fc">① 概览</text>
+    <text x="874" y="213">四个数字判断健康度；这里能暂停</text>
+    <text x="874" y="231">巡检或手动跑一次。</text>
+
+    <text x="874" y="268" font-weight="600" fill="#7dd3fc">② 待批队列</text>
+    <text x="874" y="289">高中危提案在这里拍板；批准即</text>
+    <text x="874" y="307">落库。队列空时才出现「撤销最近</text>
+    <text x="874" y="325">一次已应用的变更」。</text>
+
+    <text x="874" y="362" font-weight="600" fill="#7dd3fc">③ 技能</text>
+    <text x="874" y="383">只有 v&gt;1 才显示「回滚到 v N-1」；</text>
+    <text x="874" y="401">固定技能不会被自动覆盖。</text>
+
+    <text x="874" y="438" font-weight="600" fill="#7dd3fc">④ 记忆</text>
+    <text x="874" y="459">按热度排序；归档 = 不再注入，</text>
+    <text x="874" y="477">但记录还在，可找回。</text>
+
+    <text x="874" y="514" font-weight="600" fill="#7dd3fc">⑤ 设置</text>
+    <text x="874" y="535">17 个开关 / 数字 / 下拉，只有改动</text>
+    <text x="874" y="553">的项才会提交；保存触发一次插件</text>
+    <text x="874" y="571">重启，页面 1.6 秒后自动拉新快照。</text>
+
+    <text x="874" y="608" font-weight="600" fill="#7dd3fc">⑥ 帮助</text>
+    <text x="874" y="629">命令与工具速查，和面板走同一套</text>
+    <text x="874" y="647">Host 闸门，不会绕过审批。</text>
+
+    <text x="874" y="696" font-weight="700" fill="#fbbf24">两个入口，同一块面板</text>
+    <text x="874" y="720">1. 设置 → 侧栏「Evolve」</text>
+    <text x="874" y="741">2. 插件页 → 该插件配置区</text>
+    <text x="874" y="762">另有一个精简入口：会话输入框</text>
+    <text x="874" y="780">下方的审批 chips（见下一张图）。</text>
+
+    <text x="874" y="828" font-weight="700" fill="#fbbf24">面板不等于决策层</text>
+    <text x="874" y="852">所有按钮都调用 Host 侧函数，</text>
+    <text x="874" y="870">与 /evolve 命令、Agent 工具共用</text>
+    <text x="874" y="888">提案闸门、固定保护和删除规则。</text>
+
+    <text x="874" y="936" font-weight="700" fill="#fbbf24">保存配置会重启</text>
+    <text x="874" y="960">配置写回 cordis.patch.yml，插件</text>
+    <text x="874" y="978">重启一次属于预期行为；正在跑的</text>
+    <text x="874" y="996">会话不受影响。</text>
+
+    <text x="874" y="1044" font-weight="700" fill="#fbbf24">离线状态</text>
+    <text x="874" y="1068">如果看到「面板未连接」，说明插件</text>
+    <text x="874" y="1086">正在重启或 profile 没有 Web 服务，</text>
+    <text x="874" y="1104">点「重试」即可。</text>
+
+    <text x="874" y="1152" font-weight="700" fill="#fbbf24">脱敏说明</text>
+    <text x="874" y="1176">本图按源码控件重绘；所有数字、</text>
+    <text x="874" y="1194">标题、路径均为示例，非真实数据。</text>
+  </g>
+
+  <text x="40" y="1486" font-family="Microsoft YaHei, sans-serif" font-size="11" fill="#6f7fa8">dsh-evolve-ultimate · 设置页示意（按 client.js 真实控件重绘，数据为假数据）</text>
+</svg>

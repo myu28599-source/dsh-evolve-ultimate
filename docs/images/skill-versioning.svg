@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 520" width="1200" height="520" role="img" aria-label="技能不可变版本：v1 到 v3 正文不变，回滚只是把 active 指针从 v3 切回 v2，并留下审计行">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#64748b"/>
+    </marker>
+    <marker id="arrowBack" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#dc2626"/>
+    </marker>
+  </defs>
+
+  <rect x="0" y="0" width="1200" height="520" rx="20" fill="#f8fafc"/>
+  <text x="60" y="60" font-family="Microsoft YaHei, PingFang SC, sans-serif" font-size="30" font-weight="700" fill="#0f172a">技能不可变版本：回滚只是切指针</text>
+  <text x="60" y="90" font-family="Microsoft YaHei, PingFang SC, sans-serif" font-size="16" fill="#64748b">每次批准生成新版本；旧版本正文永不改写，回滚只移动 active 指针</text>
+
+  <rect x="80" y="140" width="280" height="180" rx="16" fill="#ffffff" stroke="#bfdbfe" stroke-width="2"/>
+  <rect x="80" y="140" width="280" height="44" rx="16" fill="#eff6ff"/>
+  <text x="100" y="169" font-family="Segoe UI, sans-serif" font-size="19" font-weight="700" fill="#1d4ed8">v1</text>
+  <text x="220" y="169" text-anchor="middle" font-family="Microsoft YaHei, sans-serif" font-size="14" fill="#3b82f6">skill_create · approved</text>
+  <text x="100" y="215" font-family="Microsoft YaHei, sans-serif" font-size="15" fill="#334155">触发条件：构建报 MODULE_NOT_FOUND</text>
+  <text x="100" y="246" font-family="Microsoft YaHei, sans-serif" font-size="15" fill="#334155">步骤：先 pnpm store prune 再重装</text>
+  <text x="100" y="288" font-family="Microsoft YaHei, sans-serif" font-size="13" fill="#94a3b8">immutable · 正文不可改</text>
+
+  <rect x="460" y="140" width="280" height="180" rx="16" fill="#ffffff" stroke="#c4b5fd" stroke-width="2"/>
+  <rect x="460" y="140" width="280" height="44" rx="16" fill="#f5f3ff"/>
+  <text x="480" y="169" font-family="Segoe UI, sans-serif" font-size="19" font-weight="700" fill="#6d28d9">v2</text>
+  <text x="600" y="169" text-anchor="middle" font-family="Microsoft YaHei, sans-serif" font-size="14" fill="#7c3aed">skill_update · approved</text>
+  <text x="480" y="215" font-family="Microsoft YaHei, sans-serif" font-size="15" fill="#334155">补充：先确认 pnpm store 路径</text>
+  <text x="480" y="246" font-family="Microsoft YaHei, sans-serif" font-size="15" fill="#334155">再判断是否真的缺包</text>
+  <text x="480" y="288" font-family="Microsoft YaHei, sans-serif" font-size="13" fill="#94a3b8">immutable · 正文不可改</text>
+
+  <rect x="840" y="140" width="280" height="180" rx="16" fill="#ffffff" stroke="#99f6e4" stroke-width="2"/>
+  <rect x="840" y="140" width="280" height="44" rx="16" fill="#ecfdf5"/>
+  <text x="860" y="169" font-family="Segoe UI, sans-serif" font-size="19" font-weight="700" fill="#047857">v3</text>
+  <text x="980" y="169" text-anchor="middle" font-family="Microsoft YaHei, sans-serif" font-size="14" fill="#0d9488">skill_update · approved</text>
+  <text x="860" y="215" font-family="Microsoft YaHei, sans-serif" font-size="15" fill="#334155">加入：升级后先查 lock 文件</text>
+  <text x="860" y="246" font-family="Microsoft YaHei, sans-serif" font-size="15" fill="#334155">避免误判为缺依赖</text>
+  <text x="860" y="288" font-family="Microsoft YaHei, sans-serif" font-size="13" fill="#94a3b8">immutable · 正文不可改</text>
+
+  <rect x="900" y="102" width="160" height="30" rx="15" fill="#0d9488"/>
+  <text x="980" y="123" text-anchor="middle" font-family="Microsoft YaHei, sans-serif" font-size="14" font-weight="700" fill="#ffffff">active → v3</text>
+
+  <g fill="none" stroke="#64748b" stroke-width="2.5" marker-end="url(#arrow)">
+    <path d="M 360 230 L 452 230"/>
+    <path d="M 740 230 L 832 230"/>
+  </g>
+  <path d="M 980 330 C 980 380, 600 380, 600 326" fill="none" stroke="#dc2626" stroke-width="3" marker-end="url(#arrowBack)"/>
+  <rect x="650" y="366" width="250" height="30" rx="15" fill="#fef2f2" stroke="#fca5a5"/>
+  <text x="775" y="387" text-anchor="middle" font-family="Microsoft YaHei, sans-serif" font-size="14" font-weight="700" fill="#b91c1c">rollback = 切指针，不改正文</text>
+
+  <rect x="80" y="430" width="1040" height="56" rx="12" fill="#ffffff" stroke="#e2e8f0"/>
+  <text x="100" y="464" font-family="Microsoft YaHei, sans-serif" font-size="15" fill="#475569">审计行：</text>
+  <text x="180" y="464" font-family="Segoe UI, sans-serif" font-size="14" fill="#1d4ed8">skill_create v1 · applied</text>
+  <text x="410" y="464" font-family="Segoe UI, sans-serif" font-size="14" fill="#6d28d9">skill_update v2 · applied</text>
+  <text x="650" y="464" font-family="Segoe UI, sans-serif" font-size="14" fill="#047857">skill_update v3 · applied</text>
+  <text x="900" y="464" font-family="Segoe UI, sans-serif" font-size="14" fill="#b91c1c">rollback → v2 · audited</text>
+</svg>

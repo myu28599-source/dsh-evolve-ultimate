@@ -21,7 +21,7 @@
 
 **dsh-evolve-ultimate 是一个可运行的 Agent 自我维护层**——把项目里说过的事实、踩过的坑、定过的决策写进本机的单个 SQLite，下次会话首轮就把相关记忆带回来；重复做过的活会被计数、沉淀成技能草案，经你批准后才生效。记什么、改什么、能不能改，全部由确定性规则裁决，每次变更都有审计行，绝大多数都能一键撤回。它不训练模型，也不调用模型做检索。
 
-> **装完不知道从哪看？** 直接打开 **设置 → Evolve**（或插件页里点开 bundle 详情）：待批队列、技能版本、记忆归档、参数表单、命令速查都在同一块面板上。[面板与裁决边界](#-图形界面同一块面板不是第二套裁决)见下文。
+> **装完不知道从哪看？** 直接打开 **设置 → Evolve**（或插件页里点开 bundle 详情）：待批队列、技能版本、记忆归档、参数表单、命令速查都在同一块面板上。[设置页怎么用](#️-图形界面设置页怎么用)见下文。所有配图均按源码重绘、数据为示例假数据。
 
 ## ⚠️ 升级须知：默认数据目录不在 profile 里
 
@@ -64,6 +64,8 @@ npm test        # 172 项全过；install 只需要可选依赖 @node-rs/jieba
 | 「把这个沉淀成技能」 | `evolve_skill_save` 生成中/高危提案 → 原生弹窗批准 → 技能 v1 落库、不可变版本、可切指针回滚 |
 | 「撤销刚才那次改动」 | `/evolve rollback 1` 或面板「撤销最近变更」→ 同一套 Host 回滚函数 + 审计留痕 |
 
+![dsh-evolve-ultimate 闭环概览](docs/images/hero-banner.svg)
+
 ## 🌱 自维持闭环的五条承诺
 
 契约不是口号，每一条都落在可验证的机制上：
@@ -77,6 +79,8 @@ npm test        # 172 项全过；install 只需要可选依赖 @node-rs/jieba
 | 🔒 **可证** | 不偷偷联网、不偷偷改配置 | 单一本地 SQLite；运行时源码无 `fetch`/`http(s)`/`net.connect`；模型写面只有记忆与技能 |
 
 > 我的记忆、我的技能、我的改动记录——这些东西构成了我这个 Agent 的「经验层」，它存在，经验就不会丢。
+
+![记忆与技能的闭环](docs/images/loop-flow.svg)
 
 ## ✨ 核心亮点
 
@@ -100,6 +104,8 @@ npm test        # 172 项全过；install 只需要可选依赖 @node-rs/jieba
 | ⏰ **兜底层** | [`src/reflect.js`](src/reflect.js) · [`src/scheduler.js`](src/scheduler.js) | 复盘 · 巡检 · 幂等队列 | 会话钩子 + 45 分钟调度器，关机漏掉的开机补 |
 | 🔄 **同步层** | [`src/sync.js`](src/sync.js) | 多设备文件同步 | 本地目录 / git 工作树两种后端，按行合并、显式解冲突 |
 | 🖥️ **面板层** | [`src/panel.js`](src/panel.js) · [`client.js`](client.js) | 图形设置页 | 三条路由挂在同一套 Host 裁决函数上，不是第二套审批 |
+
+![技能版本与回滚](docs/images/skill-versioning.svg)
 
 ## 🚫 它不是什么
 
@@ -125,6 +131,8 @@ DeepSeek Harness (cordis)
                      │ GET state / POST action / POST config
         设置 → Evolve  ·  插件详情  ·  /evolve  ·  输入框快捷按钮
 ```
+
+![架构分层](docs/images/architecture.svg)
 
 **记忆只有一个真源**：`dataDir` 下的单个 SQLite 文件（+ WAL）。技能正文的权威副本同样在库里，`dataDir/skills/*.md` 只是默认关闭的可选镜像。面板、斜杠命令、原生弹窗三条入口最终都调用同一套 Host 函数。
 
@@ -157,7 +165,40 @@ DeepSeek Harness (cordis)
 
 > `evolve_forget` 默认只归档；物理删除需要 `security.physicalDelete: 'explicit'` 且高危人工确认，且**不可回滚**。技能 pin 保护会拒绝自动归档/删除/重写。
 
-## 🖥️ 图形界面：同一块面板，不是第二套裁决
+## 🖥️ 图形界面：设置页怎么用
+
+装完不用记命令。**三个入口，同一块面板**：
+
+| 入口 | 位置 | 适合 |
+|---|---|---|
+| **设置 → Evolve** | DSH 设置页侧栏，标签「Evolve」 | 完整管理：队列、技能、记忆、配置 |
+| **插件页 → 配置区** | Plugins 里点开本插件的 bundle 详情 | 装完就地检查，不用切页面 |
+| **会话输入框下方 chips** | 对话页输入区下方一排「Evolve」小按钮 | 高频审批，两次点击完成 |
+
+![设置页六区块](docs/images/panel-settings.svg)
+
+*按 `client.js` 的真实控件与文案重绘；图中数字、标题、路径均为示例假数据。*
+
+六个区块从上到下就是使用顺序：
+
+| 区块 | 看什么 | 做什么 |
+|---|---|---|
+| ① 概览 | 记忆 / 技能 / 待批 / 项目四个数，分词器徽章，数据目录与调度器状态 | 暂停 / 继续巡检、立即巡检一次 |
+| ② 待批队列 | 编号提案 + 高危/中危/低危徽章 | 逐条批准 / 拒绝；队列空时撤销最近变更 |
+| ③ 技能 | 版本、固定标记、调用成败计数 | `v>1` 时回滚到上一版本 |
+| ④ 记忆 | 按热度排序，类型徽章与命中数 | 逐条归档（不再注入，记录保留） |
+| ⑤ 设置 | 17 个开关 / 数字 / 下拉 | 改后点「保存 N 项」→ 写回 `cordis.patch.yml` → 插件重启一次 |
+| ⑥ 帮助 | 命令与工具速查 | 复制到会话改用键盘 |
+
+会话里还有一排精简按钮——**点击只把命令填进草稿框，不直接执行**：
+
+![会话审批 chips](docs/images/panel-dock.svg)
+
+| Chip | 填入命令 | Chip | 填入命令 |
+|---|---|---|---|
+| 队列 | `/evolve` | 批准 #1 | `/evolve 1` |
+| 批准 #2 | `/evolve 2` | 拒绝 #1 | `/evolve reject 1` |
+| 状态 | `/evolve status` | — | — |
 
 面板挂在三条 Host 路由上，本身不持有裁决权：
 
@@ -167,7 +208,9 @@ DeepSeek Harness (cordis)
 | `POST /_dsh/evolve-ultimate/action` | 批准 / 拒绝 / 回滚 / 调度器控制 / 记忆归档 |
 | `POST /_dsh/evolve-ultimate/config` | 经配置编辑器写回 `cordis.patch.yml` 并重启一次 |
 
-键盘用户不必点鼠标：`/evolve` 打印编号队列（`!!` 高危 / `!` 中危 / `·` 低危），`/evolve 1` 批准、`/evolve reject 2` 驳回、`/evolve rollback 1` 撤销最近一次已应用的变更；`/evolve status` 看健康快照，`/evolve scheduler [run|pause|resume]` 控调度，`/evolve sync [push|pull|rollback]` 控同步。输入框下方还有一排 **Evolve** 快捷按钮。
+键盘用户不必点鼠标：`/evolve` 打印编号队列（`!!` 高危 / `!` 中危 / `·` 低危），`/evolve 1` 批准、`/evolve reject 2` 驳回、`/evolve rollback 1` 撤销最近一次已应用的变更；`/evolve status` 看健康快照，`/evolve scheduler [run|pause|resume]` 控调度，`/evolve sync [push|pull|rollback]` 控同步。
+
+**逐场景的操作步骤、报错处理与三条边界见 [设置页使用说明](docs/PANEL.md)。**
 
 ## 🔐 权限：读 / 写 / 裁三层
 
@@ -177,6 +220,8 @@ DeepSeek Harness (cordis)
 | 写 | 模型 | `evolve_remember` 直接落记忆（过扫描）；技能与既有记忆变更只能提交提案 |
 | 裁 | 人 | 面板按钮 / 原生确认弹窗 / `/evolve` 编号队列；物理删除永远显式确认 |
 
+![审批闸门与风险分级](docs/images/approval-gates.svg)
+
 写入前扫描覆盖控制面引用、指令劫持、凭据泄漏、内联远程执行；命中即拦并写审计行。模型写不了策略、提示词路由、配置或审计——`evolve_*` 工具面就是这么窄。
 
 ## 📚 文档地图
@@ -184,6 +229,7 @@ DeepSeek Harness (cordis)
 | 去哪里 | 看什么 |
 |---|---|
 | [docs/ 索引](docs/README.md) | 文档归域规则 · 本仓全部文档入口 |
+| **[PANEL](docs/PANEL.md)** | **设置页怎么用：六区块说明 / 会话 chips / 五个常见场景 / 报错处理** |
 | [ARCHITECTURE](docs/ARCHITECTURE.md) | 能力矩阵 / 数据模型 DDL / 事件钩子 / 配置全表 / 降级矩阵 / 实现状态 |
 | [DETAIL](docs/DETAIL.md) | Plugin Manager 里显示的插件详情、使用方法与已知限制 |
 | [DELIVERY](docs/DELIVERY.md) | 各增量交付记录：变更清单 / 测试结果 / 已知风险 |
