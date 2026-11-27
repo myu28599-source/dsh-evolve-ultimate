@@ -23,6 +23,7 @@ import { enqueue, runSchedulerCycle, schedulerStatus, setPaused, isPaused } from
 import { createHandlers, noteTurn, reflectSession } from './src/reflect.js';
 import { createEvolveCommand } from './src/command.js';
 import { audit } from './src/proposal.js';
+import { installPanelRoutes } from './src/panel.js';
 
 /** Tool results that must reach the model byte-for-byte. */
 const NO_COMPRESS = new Set([
@@ -366,6 +367,16 @@ export function createEngine(rawConfig = {}, options = {}) {
     aux: auxRuntime,
     handlers,
     reflectNow,
+    // Shared invalidation for surfaces outside the tool closures (the settings
+    // page applies proposals directly and must refresh the same caches).
+    invalidate() {
+      bumpWrite();
+      try {
+        options.invalidateSkills?.();
+      } catch {
+        /* best effort */
+      }
+    },
     enqueueReflect(sessionId, turns) {
       const projectId = state.projects.get(sessionId)?.projectId ?? null;
       return enqueue(
@@ -724,6 +735,18 @@ export function apply(ctx, config = {}) {
     }
   }
 
+  // Settings page routes --------------------------------------------------
+  // The page lives on the bundle's Plugins page (client half); these routes are
+  // its data and its mutations. Mounting is best effort: a profile without a
+  // web server keeps every other surface working.
+  let panelMounted = false;
+  try {
+    panelMounted = installPanelRoutes({ ctx, engine, service, log });
+    if (!panelMounted) log('info', 'settings page: no web server yet, routes skipped');
+  } catch (error) {
+    log('warn', 'settings page routes failed', error);
+  }
+
   // Durable witness: which services were actually present for this activation.
   // Without it a cold-boot registration gap leaves no trace anywhere.
   const serviceSnapshot = {
@@ -740,6 +763,9 @@ export function apply(ctx, config = {}) {
       llm: Boolean(service(ctx, 'llm')?.stream),
       sessions: Boolean(service(ctx, 'sessions')?.get),
       workingDirectory: Boolean(service(ctx, 'workingDirectory')?.get),
+      webServer: Boolean(service(ctx, 'webServer')?.register),
+      configEditor: Boolean(service(ctx, 'configEditor')?.edit),
+      panel: panelMounted,
     },
     viaProperty: Boolean(safeProperty(ctx, 'tools') || safeProperty(ctx, 'skills')),
   };
@@ -751,7 +777,7 @@ export function apply(ctx, config = {}) {
       action: 'plugin.apply',
       decision: 'applied',
       note: JSON.stringify(serviceSnapshot),
-      meta: { version: '0.1.0', tools: engine.toolset.definitions.length },
+      meta: { version: '0.2.0', tools: engine.toolset.definitions.length },
     });
   } catch (error) {
     log('warn', 'apply audit failed', error);

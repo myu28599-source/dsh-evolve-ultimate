@@ -1,0 +1,390 @@
+/**
+ * Settings-page panel: the data and the mutations behind the Evolve page.
+ *
+ * The page itself is the Client half (`client.js`) rendered on the bundle's
+ * Plugins page (`plugins.bundle.config`). This module owns the Host side:
+ *
+ *   GET  /_dsh/evolve-ultimate/state   one full snapshot for the page
+ *   POST /_dsh/evolve-ultimate/action  approve / reject / rollback / scheduler / archive
+ *   POST /_dsh/evolve-ultimate/config  write the row's config through configEditor
+ *
+ * Every action reuses the same functions the agent tools and `/evolve` use, so
+ * the page can never become a second decision path: the proposal gate, pin
+ * protection and the irreversible-delete rule apply exactly the same way.
+ */
+import { numberedQueue, approveProposal, rejectProposal, rollbackProposal } from './proposal.js';
+import { listSkills, rollbackSkill } from './skills.js';
+import { setMemoryStatus } from './memory.js';
+import { ledgerSummary } from './ledger.js';
+import { schedulerStatus } from './scheduler.js';
+
+export const ROUTES = {
+  state: '/_dsh/evolve-ultimate/state',
+  action: '/_dsh/evolve-ultimate/action',
+  config: '/_dsh/evolve-ultimate/config',
+};
+
+/** Config keys the page may write, with type and range guards. */
+const CONFIG_RULES = {
+  'recall.enabled': { type: 'boolean' },
+  'inject.budgetChars': { type: 'number', min: 200, max: 8000 },
+  'inject.hardCapChars': { type: 'number', min: 400, max: 20000 },
+  'auxModel.enabled': { type: 'boolean' },
+  'auxModel.provider': { type: 'string', max: 64 },
+  'auxModel.model': { type: 'string', max: 120 },
+  'auxModel.fallback': { type: 'string', max: 32 },
+  'auxModel.rpm': { type: 'number', min: 1, max: 120 },
+  'scheduler.enabled': { type: 'boolean' },
+  'scheduler.interval_minutes': { type: 'number', min: 1, max: 1440 },
+  'scheduler.idle_only': { type: 'boolean' },
+  'approval.mode': { type: 'string', oneOf: ['tiered', 'all', 'none'] },
+  'approval.lowRiskAuto': { type: 'boolean' },
+  'approval.mediumRequiresConfirm': { type: 'boolean' },
+  'ledger.enabled': { type: 'boolean' },
+  'ledger.compressToolOutputs': { type: 'boolean' },
+  'sync.enabled': { type: 'boolean' },
+  'sync.backend': { type: 'string', oneOf: ['none', 'dir', 'git'] },
+  'security.threatScan': { type: 'boolean' },
+};
+
+function setPath(target, path, value) {
+  const keys = path.split('.');
+  let node = target;
+  for (let index = 0; index < keys.length - 1; index += 1) {
+    const key = keys[index];
+    if (!node[key] || typeof node[key] !== 'object') node[key] = {};
+    node = node[key];
+  }
+  node[keys[keys.length - 1]] = value;
+}
+
+/** Validate an incoming settings patch; returns null when nothing usable is left. */
+export function sanitizeConfigPatch(values) {
+  if (!values || typeof values !== 'object') return null;
+  const patch = {};
+  let accepted = 0;
+  for (const [path, rule] of Object.entries(CONFIG_RULES)) {
+    if (!Object.hasOwn(values, path)) continue;
+    const raw = values[path];
+    if (rule.type === 'boolean') {
+      if (typeof raw !== 'boolean') continue;
+      setPath(patch, path, raw);
+      accepted += 1;
+    } else if (rule.type === 'number') {
+      const num = typeof raw === 'string' ? Number(raw.trim()) : Number(raw);
+      if (!Number.isFinite(num)) continue;
+      const clamped = Math.min(rule.max, Math.max(rule.min, Math.round(num)));
+      setPath(patch, path, clamped);
+      accepted += 1;
+    } else if (rule.type === 'string') {
+      const text = String(raw ?? '').trim();
+      if (!text || text.length > rule.max) continue;
+      if (rule.oneOf && !rule.oneOf.includes(text)) continue;
+      setPath(patch, path, text);
+      accepted += 1;
+    }
+  }
+  return accepted ? patch : null;
+}
+
+function flattenConfig(cfg) {
+  const values = {};
+  for (const path of Object.keys(CONFIG_RULES)) {
+    let node = cfg;
+    for (const key of path.split('.')) {
+      node = node && typeof node === 'object' ? node[key] : undefined;
+    }
+    if (node !== undefined) values[path] = node;
+  }
+  return values;
+}
+
+/**
+ * One snapshot for the page. Read-only and cheap: counts plus capped lists, so
+ * the page opens instantly even with a large store.
+ */
+export function panelState({ db, cfg, engine, clock = () => Date.now() }) {
+  const now = clock();
+  const counts = db.get(
+    `SELECT
+       (SELECT COUNT(*) FROM memory) AS memories,
+       (SELECT COUNT(*) FROM memory WHERE status = 'active') AS memories_active,
+       (SELECT COUNT(*) FROM skill) AS skills,
+       (SELECT COUNT(*) FROM skill WHERE status = 'active') AS skills_active,
+       (SELECT COUNT(*) FROM proposal WHERE status = 'pending') AS pending,
+       (SELECT COUNT(*) FROM audit) AS audit_rows,
+       (SELECT COUNT(*) FROM project) AS projects`,
+  );
+  const scheduler = schedulerStatus(db, cfg, { now });
+  const openConflicts = db.get("SELECT COUNT(*) AS n FROM sync_conflict WHERE status = 'open'");
+  const proposals = numberedQueue(db, { projectId: null, limit: 50 });
+  const skills = listSkills(db, null, { limit: 50 }).map((row) => ({
+    name: row.name,
+    description: row.description,
+    version: row.current_version,
+    pinned: Boolean(row.pinned),
+    calls: Number(row.calls ?? 0),
+    successes: Number(row.successes ?? 0),
+    failures: Number(row.failures ?? 0),
+    status: row.status,
+    updatedAt: row.updated_at ?? null,
+  }));
+  const memories = db
+    .all(
+      `SELECT id, project_id, kind, title, status, confidence, hits, heat, pinned, updated_at
+         FROM memory WHERE status IN ('active','stale')
+        ORDER BY heat DESC, updated_at DESC LIMIT 50`,
+    )
+    .map((row) => ({
+      id: row.id,
+      projectId: row.project_id,
+      kind: row.kind,
+      title: row.title,
+      status: row.status,
+      confidence: Number(row.confidence),
+      hits: Number(row.hits ?? 0),
+      pinned: Boolean(row.pinned),
+      updatedAt: row.updated_at ?? null,
+    }));
+  const applied = db.get("SELECT COUNT(*) AS n FROM proposal WHERE status = 'applied'");
+  return {
+    ok: true,
+    plugin: { name: 'dsh-evolve-ultimate', version: '0.2.0' },
+    dataDir: engine?.dataDir ?? null,
+    schemaVersion: db.get('SELECT v FROM schema_meta WHERE k = ?', 'schema_version')?.v ?? null,
+    tokenizer: engine?.tokenizer ? { kind: engine.tokenizer.kind, reason: engine.tokenizer.reason } : null,
+    counts: { ...counts, applied: Number(applied?.n ?? 0), openConflicts: Number(openConflicts?.n ?? 0) },
+    ledger: ledgerSummary(db),
+    scheduler: {
+      enabled: scheduler.enabled,
+      paused: scheduler.paused,
+      intervalMinutes: scheduler.intervalMinutes,
+      idleOnly: scheduler.idleOnly,
+      nightWindow: scheduler.nightWindow,
+      inHeavyWindow: scheduler.inHeavyWindow,
+      lastRun: scheduler.lastRun,
+      nextRun: scheduler.nextRun,
+      reason: scheduler.reason,
+      tasksByStatus: scheduler.tasksByStatus,
+      lastRuns: (scheduler.lastRuns ?? []).slice(0, 3),
+    },
+    sync: {
+      enabled: cfg.sync.enabled,
+      backend: cfg.sync.backend,
+      conflictPolicy: cfg.sync.conflictPolicy,
+    },
+    proposals,
+    skills,
+    memories,
+    config: flattenConfig(cfg),
+    now,
+  };
+}
+
+function resolveQueueIndex(db, index) {
+  const rows = numberedQueue(db, { projectId: null, limit: 200 });
+  return rows.find((row) => row.index === Number(index))?.id ?? null;
+}
+
+function resolveAppliedIndex(db, index) {
+  const rows = db.all(
+    "SELECT id FROM proposal WHERE status = 'applied' ORDER BY applied_at DESC, created_at DESC LIMIT 200",
+  );
+  return rows[Number(index) - 1]?.id ?? null;
+}
+
+/**
+ * Execute one page action and return a fresh snapshot. `action` names the
+ * operation; `id`/`index` select the target. Unknown actions and missing
+ * targets answer with a readable error instead of throwing.
+ */
+export function runPanelAction({ db, cfg, engine, tokenizer, clock = () => Date.now(), body }) {
+  const input = body && typeof body === 'object' ? body : {};
+  const action = String(input.action ?? '');
+  const now = clock();
+  const deps = {
+    tokenizer,
+    invalidate: () => {
+      engine?.bumpWrite?.();
+      engine?.invalidate?.();
+    },
+  };
+  try {
+    if (action === 'approve' || action === 'reject') {
+      const id = input.id ?? (input.index != null ? resolveQueueIndex(db, input.index) : null);
+      if (!id) return { ok: false, error: '没有找到这条提案（队列可能已变化，请刷新）' };
+      const result =
+        action === 'approve'
+          ? approveProposal(db, cfg, id, { actor: 'user', note: 'settings page', now }, deps)
+          : (rejectProposal(db, id, { actor: 'user', note: 'settings page', now }), null);
+      return { ok: true, state: panelState({ db, cfg, engine, clock }), applied: result?.applied ?? null };
+    }
+    if (action === 'rollback-proposal') {
+      const id = input.id ?? (input.index != null ? resolveAppliedIndex(db, input.index) : null);
+      if (!id) return { ok: false, error: '没有可撤销的已应用提案' };
+      const result = rollbackProposal(db, cfg, id, { actor: 'user', now, tokenizer });
+      return { ok: true, state: panelState({ db, cfg, engine, clock }), rolledBack: result?.applied ?? null };
+    }
+    if (action === 'scheduler-pause') {
+      engine.scheduler.pause();
+      return { ok: true, state: panelState({ db, cfg, engine, clock }) };
+    }
+    if (action === 'scheduler-resume') {
+      engine.scheduler.resume();
+      return { ok: true, state: panelState({ db, cfg, engine, clock }) };
+    }
+    if (action === 'scheduler-run') {
+      void engine.scheduler.run({ forced: true, isIdle: true, reason: 'panel' });
+      return { ok: true, state: panelState({ db, cfg, engine, clock }) };
+    }
+    if (action === 'archive-memory') {
+      if (!input.id) return { ok: false, error: '缺少记忆 id' };
+      setMemoryStatus(db, tokenizer, String(input.id), 'archived', { reason: 'settings page', now });
+      return { ok: true, state: panelState({ db, cfg, engine, clock }) };
+    }
+    if (action === 'rollback-skill') {
+      if (!input.name) return { ok: false, error: '缺少技能名' };
+      const version = input.version != null ? Number(input.version) : undefined;
+      const result = rollbackSkill(db, { name: String(input.name), version, actor: 'user', now });
+      engine?.invalidate?.();
+      return { ok: true, state: panelState({ db, cfg, engine, clock }), rolledBack: result ?? null };
+    }
+    return { ok: false, error: `未知操作：${action || '(空)'}` };
+  } catch (error) {
+    return { ok: false, error: String(error?.message ?? error) };
+  }
+}
+
+function deepMergeConfig(current, patch) {
+  const base = current && typeof current === 'object' ? { ...current } : {};
+  for (const [key, value] of Object.entries(patch)) {
+    const existing = base[key];
+    if (value && typeof value === 'object' && !Array.isArray(value) && existing && typeof existing === 'object') {
+      base[key] = deepMergeConfig(existing, value);
+    } else {
+      base[key] = value;
+    }
+  }
+  return base;
+}
+
+/**
+ * Persist a settings patch through the profile's config editor. Editing an
+ * ordinary field restarts the plugin, so the answer reports `restart: true`
+ * and the page reloads its snapshot.
+ */
+export async function savePanelConfig({ ctx, service, values }) {
+  const editor = service?.(ctx, 'configEditor') ?? null;
+  if (!editor?.edit) return { ok: false, error: '这个 profile 里没有配置编辑器，无法保存（请写 cordis.patch.yml）' };
+  let entry;
+  try {
+    entry = ctx?.fiber?.entry;
+  } catch {
+    entry = undefined;
+  }
+  if (!entry) return { ok: false, error: '拿不到当前插件行，无法保存配置' };
+  const patch = sanitizeConfigPatch(values);
+  if (!patch) return { ok: false, error: '没有可保存的设置项' };
+  try {
+    await editor.edit(entry, (current) => deepMergeConfig(current, patch));
+    return { ok: true, restart: true };
+  } catch (error) {
+    return { ok: false, error: String(error?.message ?? error) };
+  }
+}
+
+/** Read a JSON request body; resolves null on an unparsable body. */
+function readJsonBody(req) {
+  return new Promise((resolve) => {
+    let raw = '';
+    req.on?.('data', (chunk) => {
+      raw += chunk;
+    });
+    req.on?.('end', () => {
+      if (!raw) return resolve({});
+      try {
+        resolve(JSON.parse(raw));
+      } catch {
+        resolve(null);
+      }
+    });
+    req.on?.('error', () => resolve(null));
+  });
+}
+
+function sendJson(res, status, payload) {
+  try {
+    res.statusCode = status;
+    res.setHeader?.('content-type', 'application/json; charset=utf-8');
+    res.setHeader?.('cache-control', 'no-store');
+    res.end?.(JSON.stringify(payload));
+  } catch {
+    /* connection already gone */
+  }
+}
+
+/**
+ * Mount the three routes on the Host web server. The server can mount after
+ * this plugin (bundle activation order), so wait on the service instead of
+ * sampling `ctx.get` once.
+ */
+export function installPanelRoutes({ ctx, engine, service, log = () => {} }) {
+  const attach = (scoped) => {
+    const webServer = (scoped && scoped.webServer) || service?.(scoped ?? ctx, 'webServer');
+    if (!webServer?.register) return;
+    const { db, cfg, tokenizer } = engine;
+    const mount = (path, handler) =>
+      scoped.effect(() => webServer.register({ kind: 'exact', path, handler }));
+
+    mount(ROUTES.state, async (req, res) => {
+      if (req.method !== 'GET') {
+        res.setHeader?.('Allow', 'GET');
+        return sendJson(res, 405, { ok: false, error: 'method not allowed' });
+      }
+      try {
+        return sendJson(res, 200, panelState({ db, cfg, engine }));
+      } catch (error) {
+        log('warn', 'panel state failed', error);
+        return sendJson(res, 500, { ok: false, error: String(error?.message ?? error) });
+      }
+    });
+
+    mount(ROUTES.action, async (req, res) => {
+      if (req.method !== 'POST') {
+        res.setHeader?.('Allow', 'POST');
+        return sendJson(res, 405, { ok: false, error: 'method not allowed' });
+      }
+      const body = await readJsonBody(req);
+      if (!body) return sendJson(res, 400, { ok: false, error: '请求体不是合法 JSON' });
+      try {
+        const result = runPanelAction({ db, cfg, engine, tokenizer, body });
+        return sendJson(res, result.ok ? 200 : 400, result);
+      } catch (error) {
+        log('warn', 'panel action failed', error);
+        return sendJson(res, 500, { ok: false, error: String(error?.message ?? error) });
+      }
+    });
+
+    mount(ROUTES.config, async (req, res) => {
+      if (req.method !== 'POST') {
+        res.setHeader?.('Allow', 'POST');
+        return sendJson(res, 405, { ok: false, error: 'method not allowed' });
+      }
+      const body = await readJsonBody(req);
+      if (!body) return sendJson(res, 400, { ok: false, error: '请求体不是合法 JSON' });
+      const result = await savePanelConfig({ ctx, service, values: body.values ?? body });
+      return sendJson(res, result.ok ? 200 : 400, result);
+    });
+  };
+
+  const current = service?.(ctx, 'webServer');
+  if (current?.register) {
+    attach(ctx);
+    return true;
+  }
+  if (typeof ctx?.inject === 'function') {
+    ctx.inject(['webServer'], attach);
+    return true;
+  }
+  return false;
+}

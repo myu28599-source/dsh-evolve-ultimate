@@ -1,8 +1,8 @@
 {
   "name": "dsh-evolve-ultimate",
-  "version": "0.1.0",
+  "version": "0.2.0",
+  "private": true,
   "type": "module",
-  "repository": "github:myu28599-source/dsh-evolve-ultimate",
   "description": "Cross-session memory, self-deposited skills, tiered approval, audit and rollback for DeepSeek Harness.",
   "license": "MIT",
   "engines": {
@@ -39,6 +39,7 @@
     "@node-rs/jieba": "^2.0.4"
   },
   "scripts": {
-    "test": "node --test \"test/unit/*.test.js\" \"test/integration/*.test.js\" \"test/scenario/*.test.js\""
+    "test": "node --test \"test/unit/*.test.js\" \"test/integration/*.test.js\" \"test/scenario/*.test.js\"",
+    "check": "node spike/import-smoke.mjs"
   }
 }
