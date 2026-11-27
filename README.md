@@ -8,12 +8,12 @@
 
 ### 让 Agent 记住走过的路，也长出自己的技能
 
-![DSH](https://img.shields.io/badge/DSH-0.2.2--rc.5%20verified-4E9BF1) ![Tests](https://img.shields.io/badge/tests-175%20passing-brightgreen) ![Node](https://img.shields.io/badge/node-%3E%3D22.19-brightgreen) ![License](https://img.shields.io/badge/license-MIT-yellow.svg) ![Telemetry](https://img.shields.io/badge/telemetry-none-blue)
+![DSH](https://img.shields.io/badge/DSH-0.2.2--rc.5%20verified-4E9BF1) ![Tests](https://img.shields.io/badge/tests-182%20passing-brightgreen) ![Node](https://img.shields.io/badge/node-%3E%3D22.19-brightgreen) ![License](https://img.shields.io/badge/license-MIT-yellow.svg) ![Telemetry](https://img.shields.io/badge/telemetry-none-blue)
 
 **长期记忆 · 技能自沉淀 · 分级审批 · 全程审计 · 随时回滚（v0.2.0）**
 
 > **当前版本 `0.2.0`** · 已在 **DSH `0.2.2-rc.5`** 真机验证（2026-11-27）· 兼容 `>= 0.2.1-rc.2 < 0.3.0`。
-> **175 项测试全绿**：unit 141 / integration 27 / scenario 7，`npm test` 约 2.3 秒。
+> **182 项测试全绿**：unit 148 / integration 27 / scenario 7，`npm test` 约 2.3 秒。
 
 📖 **[完整设计说明](docs/ARCHITECTURE.md)** —— 数据模型 / 事件钩子 / 配置全表 / 失败降级 / 实现状态。
 
@@ -52,7 +52,7 @@
 ```powershell
 git clone https://github.com/myu28599-source/dsh-evolve-ultimate.git
 cd dsh-evolve-ultimate
-npm test        # 175 项全过；install 只需要可选依赖 @node-rs/jieba
+npm test        # 182 项全过；install 只需要可选依赖 @node-rs/jieba
 ```
 
 > 上面三条**不需要模型凭据、不需要联网**。然后在 DSH：**Plugins → Add plugin → 选择 `dsh-evolve-ultimate` 目录**，重启一次 DSH 即可；默认配置可用，`cordis.patch.yml` 里的键都是可选项。
@@ -90,7 +90,7 @@ npm test        # 175 项全过；install 只需要可选依赖 @node-rs/jieba
 - **🚦 分级门禁**——控制面引用 / 指令劫持 / 凭据泄漏 / 内联远程执行，写入前扫描命中即拦；高危变更永远人工确认。
 - **⏰ 双保险兜底**——会话结束立即复盘；另有独立的 45 分钟低频调度器扫未复盘会话、积压提案、记忆衰减、技能体检，队列落盘、幂等、可暂停。
 - **🖥️ 图形面板**——**设置 → Evolve** 一块面板管完队列、技能、记忆、参数；保存写回 `cordis.patch.yml` 并自动重启一次。
-- **📊 可复现验证**——175 项测试（`npm test`）+ 真实 Electron 宿主运行时的安装产物链路（`spike/verify-installed-host.mjs`）。
+- **📊 可复现验证**——182 项测试（`npm test`）+ 真实 Electron 宿主运行时的安装产物链路（`spike/verify-installed-host.mjs`）。
 
 ## 🗺️ 插件全景
 
@@ -163,7 +163,7 @@ DeepSeek Harness (cordis)
 | 提案 · 裁决 · 状态 | `evolve_propose` · `evolve_review` · `evolve_status` |
 | 兜底调度 · 多设备同步 | `evolve_scheduler` · `evolve_sync` |
 
-> `evolve_forget` 默认只归档；物理删除需要 `security.physicalDelete: 'explicit'` 且高危人工确认，且**不可回滚**。技能 pin 保护会拒绝自动归档/删除/重写。
+> `evolve_forget` 默认只归档；物理删除需要 `security.physicalDelete: 'explicit'` 且高危人工确认，且**不可回滚**。设置页 ④ 记忆的「永久删除」需键入 `DELETE` 二次确认，走的也是这条 `physical_delete` 提案路径。技能 pin 保护会拒绝自动归档/删除/重写。
 
 ## 🖥️ 图形界面：设置页怎么用
 
@@ -185,10 +185,12 @@ DeepSeek Harness (cordis)
 |---|---|---|
 | ① 概览 | 记忆 / 技能 / 待批 / 项目四个数，分词器徽章，数据目录与调度器状态 | 暂停 / 继续巡检、立即巡检一次 |
 | ② 待批队列 | 编号提案 + 高危/中危/低危徽章 | 逐条批准 / 拒绝；队列空时撤销最近变更 |
-| ③ 技能 | 版本、固定标记、调用成败计数 | `v>1` 时回滚到上一版本 |
-| ④ 记忆 | 按热度排序，类型徽章与命中数 | 逐条归档（不再注入，记录保留） |
-| ⑤ 设置 | 18 个开关 / 数字 / 下拉 | 改后点「保存 N 项」→ 写回 `cordis.patch.yml` → 插件重启一次 |
+| ③ 技能 | Evolve 技能的版本 / 计数；下方只读列出 DSH 原生技能 | `v>1` 时回滚；原生 SKILL.md 更新后点「导入/更新版本」生成新版 |
+| ④ 记忆 | 按热度排序，类型徽章与命中数 | 逐条归档；或输入 `DELETE` 永久删除（不可回滚） |
+| ⑤ 设置 | 19 个开关 / 数字 / 下拉 | 改后点「保存 N 项」→ 写回 `cordis.patch.yml` → 插件重启一次 |
 | ⑥ 帮助 | 命令与工具速查 | 复制到会话改用键盘 |
+
+**DSH 原生技能只读可见**：扫描 `%DSH_HOME%/skills`、profile 的 `.dsh/skills` 与 `nativeSkills.paths`，解析 `SKILL.md` frontmatter 展示版本与来源路径；插件不联网、不执行 git、不写 DSH 的技能目录。你更新 SKILL.md 后重新导入，Evolve 会存成新版本，可回滚对照。
 
 面板是**深蓝紫控制室风格**：渐变编号圆圈、半透明蓝框卡片、青/紫强调色与分级风险徽章，配色自带不随宿主明暗主题切换。
 
@@ -244,7 +246,7 @@ DeepSeek Harness (cordis)
 
 **尤其欢迎「经过验证有效」的提交。** issue 请给出触发条件、最小复现与实测读数；PR 请附改动说明与复跑命令（`npm test`、必要时 `spike/` 脚本）。结论以**能被独立复跑**为准；缺少证据、无法复现的描述，我们会先回帖请求补充再处置。
 
-- **测试门槛**：新改动必须保持 `npm test` 全绿（当前 175 项）；改配置语义请同步补 `test/unit/config.test.js` 与 [ARCHITECTURE §5](docs/ARCHITECTURE.md)。
+- **测试门槛**：新改动必须保持 `npm test` 全绿（当前 182 项）；改配置语义请同步补 `test/unit/config.test.js` 与 [ARCHITECTURE §5](docs/ARCHITECTURE.md)。
 - **失败路径优先**：限流、超时、冲突、回滚、降级这类「跑不通」的读数比「跑通了」更有价值，欢迎开 [Issue](https://github.com/myu28599-source/dsh-evolve-ultimate/issues) 并附 `evolve_status` 输出。
 - **安全缺陷**：含可直接利用细节的走私密通道，其余仍走公开 issue。
 
@@ -255,7 +257,7 @@ DeepSeek Harness (cordis)
 3. **变更一律分级**——风险门禁 + 人工裁决；高危永不自动放行。
 4. **留痕且可退**——应用/拒绝/回滚都有审计行；除物理删除外可回滚。
 5. **失败确定性降级**——jieba 缺失降 bigram，精读限流降 RRF，任务失败按退避重排。
-6. **测试先行**——增量独立可编译、可测试，测试不过不进下一个（当前 175 项）。
+6. **测试先行**——增量独立可编译、可测试，测试不过不进下一个（当前 182 项）。
 
 ## 许可证
 

@@ -63,7 +63,14 @@ export const DEFAULT_CONFIG = {
     materialize: false,
     pinProtection: true,
     maxActive: 200,
+    maxContentChars: 60000,
     autoCreate: { minRepeat: 3, minConfidence: 0.6, requireApproval: true },
+  },
+  // Read-only discovery of skills installed by DSH itself. Nothing here is
+  // fetched or executed; extra paths are only read from disk.
+  nativeSkills: {
+    enabled: true,
+    paths: [],
   },
   reflect: {
     enabled: true,

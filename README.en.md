@@ -8,12 +8,12 @@
 
 ### Give your Agent a memory of the road it walked — and skills it grew itself
 
-![DSH](https://img.shields.io/badge/DSH-0.2.2--rc.5%20verified-4E9BF1) ![Tests](https://img.shields.io/badge/tests-175%20passing-brightgreen) ![Node](https://img.shields.io/badge/node-%3E%3D22.19-brightgreen) ![License](https://img.shields.io/badge/license-MIT-yellow.svg) ![Telemetry](https://img.shields.io/badge/telemetry-none-blue)
+![DSH](https://img.shields.io/badge/DSH-0.2.2--rc.5%20verified-4E9BF1) ![Tests](https://img.shields.io/badge/tests-182%20passing-brightgreen) ![Node](https://img.shields.io/badge/node-%3E%3D22.19-brightgreen) ![License](https://img.shields.io/badge/license-MIT-yellow.svg) ![Telemetry](https://img.shields.io/badge/telemetry-none-blue)
 
 **Persistent memory · self-deposited skills · tiered approval · full audit · instant rollback (v0.2.0)**
 
 > **Current version `0.2.0`** · verified on **DSH `0.2.2-rc.5`** (2026-11-27) · compatible with `>= 0.2.1-rc.2 < 0.3.0`.
-> **175 tests passing**: unit 141 / integration 27 / scenario 7.
+> **182 tests passing**: unit 148 / integration 27 / scenario 7.
 
 📖 **[Full design note](docs/ARCHITECTURE.md)** — data model, event hooks, configuration table, degradation matrix and implementation status.
 
@@ -52,7 +52,7 @@
 ```bash
 git clone https://github.com/myu28599-source/dsh-evolve-ultimate.git
 cd dsh-evolve-ultimate
-npm test        # 175 passing; npm install only needs optional @node-rs/jieba
+npm test        # 182 passing; npm install only needs optional @node-rs/jieba
 ```
 
 > No model credentials and no network needed for these commands. Then in DSH: **Plugins → Add plugin → select the `dsh-evolve-ultimate` directory**, restart once. Defaults work; every key in `cordis.patch.yml` is optional.
@@ -82,7 +82,7 @@ npm test        # 175 passing; npm install only needs optional @node-rs/jieba
 - **🚦 Tiered gates** — control-plane references, prompt hijacking, credential leakage and inline remote execution are scanned before writes; high-risk changes always ask.
 - **⏰ Two safety nets** — session-end reflection plus a 45-minute scheduler with a persistent, idempotent, pausable queue.
 - **🖥️ One graphical panel** — Settings → Evolve handles queue, skills, memories and parameters; saving writes back to `cordis.patch.yml` and restarts once.
-- **📊 Reproducible** — 175 tests plus an end-to-end check against installed artifacts in a real Electron host (`spike/verify-installed-host.mjs`).
+- **📊 Reproducible** — 182 tests plus an end-to-end check against installed artifacts in a real Electron host (`spike/verify-installed-host.mjs`).
 
 ## 🧰 Tool surface (13 `evolve_*` tools)
 
@@ -107,10 +107,12 @@ Three entry points, one panel: **Settings → Evolve**, the bundle config area o
 |---|---|---|
 | ① Overview | Four counters, tokenizer badge, data dir, scheduler state | Pause / resume scheduling, run one scan now |
 | ② Approval queue | Numbered proposals with risk badges | Approve / reject; undo last applied change when empty |
-| ③ Skills | Versions, pin badge, call counters | Roll back to the previous version when `v>1` |
-| ④ Memories | Heat-sorted rows with kind badges | Archive (no longer injected, record kept) |
-| ⑤ Settings | 18 switches / numbers / selects | Save → write back to `cordis.patch.yml` → one plugin restart |
+| ③ Skills | Evolve versions/counters, plus a read-only group of DSH-native skills | Roll back when `v>1`; re-import an updated SKILL.md as a new version |
+| ④ Memories | Heat-sorted rows with kind badges | Archive, or type `DELETE` for a permanent purge (irreversible) |
+| ⑤ Settings | 19 switches / numbers / selects | Save → write back to `cordis.patch.yml` → one plugin restart |
 | ⑥ Help | Slash commands and `evolve_*` tools | Copy into the composer to use the keyboard path |
+
+**DSH-native skills are read-only**: the panel scans `%DSH_HOME%/skills`, the profile's `.dsh/skills` and `nativeSkills.paths`, parsing `SKILL.md` frontmatter for name/version/source path. No network, no git, no writes into DSH's skill store. After you update a SKILL.md, re-import it to create a new Evolve version you can diff and roll back.
 
 The panel uses a **dark control-room palette**: gradient numbered circles, translucent blue-bordered cards, cyan/violet accents and risk-tone badges. Its colours are self-contained and do not follow the host's light/dark theme.
 

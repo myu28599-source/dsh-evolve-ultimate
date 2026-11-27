@@ -12,9 +12,12 @@
  * the page can never become a second decision path: the proposal gate, pin
  * protection and the irreversible-delete rule apply exactly the same way.
  */
-import { numberedQueue, approveProposal, rejectProposal, rollbackProposal } from './proposal.js';
-import { listSkills, rollbackSkill } from './skills.js';
-import { setMemoryStatus } from './memory.js';
+import os from 'node:os';
+import { numberedQueue, createProposal, approveProposal, rejectProposal, rollbackProposal } from './proposal.js';
+import { currentVersion, getSkill, listSkills, rollbackSkill, saveSkill } from './skills.js';
+import { getMemory, setMemoryStatus } from './memory.js';
+import { nativeSkillSummary, scanNativeSkills } from './native-skills.js';
+import { sha1 } from './text.js';
 import { ledgerSummary } from './ledger.js';
 import { schedulerStatus } from './scheduler.js';
 
@@ -41,6 +44,7 @@ const CONFIG_RULES = {
   'approval.lowRiskAuto': { type: 'boolean' },
   'approval.mediumRequiresConfirm': { type: 'boolean' },
   'composer.dockEnabled': { type: 'boolean' },
+  'nativeSkills.enabled': { type: 'boolean' },
   'ledger.enabled': { type: 'boolean' },
   'ledger.compressToolOutputs': { type: 'boolean' },
   'sync.enabled': { type: 'boolean' },
@@ -104,7 +108,7 @@ function flattenConfig(cfg) {
  * One snapshot for the page. Read-only and cheap: counts plus capped lists, so
  * the page opens instantly even with a large store.
  */
-export function panelState({ db, cfg, engine, clock = () => Date.now() }) {
+export function panelState({ db, cfg, engine, clock = () => Date.now(), env = process.env, home = os.homedir() }) {
   const now = clock();
   const counts = db.get(
     `SELECT
@@ -130,6 +134,10 @@ export function panelState({ db, cfg, engine, clock = () => Date.now() }) {
     status: row.status,
     updatedAt: row.updated_at ?? null,
   }));
+  const nativeSkills =
+    cfg.nativeSkills?.enabled === false
+      ? []
+      : scanNativeSkills({ env, home, cfg, now }).skills.map(nativeSkillSummary);
   const memories = db
     .all(
       `SELECT id, project_id, kind, title, status, confidence, hits, heat, pinned, updated_at
@@ -176,6 +184,7 @@ export function panelState({ db, cfg, engine, clock = () => Date.now() }) {
     },
     proposals,
     skills,
+    nativeSkills,
     memories,
     config: flattenConfig(cfg),
     now,
@@ -199,7 +208,7 @@ function resolveAppliedIndex(db, index) {
  * operation; `id`/`index` select the target. Unknown actions and missing
  * targets answer with a readable error instead of throwing.
  */
-export function runPanelAction({ db, cfg, engine, tokenizer, clock = () => Date.now(), body }) {
+export function runPanelAction({ db, cfg, engine, tokenizer, clock = () => Date.now(), env = process.env, home = os.homedir(), body }) {
   const input = body && typeof body === 'object' ? body : {};
   const action = String(input.action ?? '');
   const now = clock();
@@ -218,37 +227,117 @@ export function runPanelAction({ db, cfg, engine, tokenizer, clock = () => Date.
         action === 'approve'
           ? approveProposal(db, cfg, id, { actor: 'user', note: 'settings page', now }, deps)
           : (rejectProposal(db, id, { actor: 'user', note: 'settings page', now }), null);
-      return { ok: true, state: panelState({ db, cfg, engine, clock }), applied: result?.applied ?? null };
+      return { ok: true, state: panelState({ db, cfg, engine, clock, env, home }), applied: result?.applied ?? null };
     }
     if (action === 'rollback-proposal') {
       const id = input.id ?? (input.index != null ? resolveAppliedIndex(db, input.index) : null);
       if (!id) return { ok: false, error: '没有可撤销的已应用提案' };
       const result = rollbackProposal(db, cfg, id, { actor: 'user', now, tokenizer });
-      return { ok: true, state: panelState({ db, cfg, engine, clock }), rolledBack: result?.applied ?? null };
+      return { ok: true, state: panelState({ db, cfg, engine, clock, env, home }), rolledBack: result?.applied ?? null };
     }
     if (action === 'scheduler-pause') {
       engine.scheduler.pause();
-      return { ok: true, state: panelState({ db, cfg, engine, clock }) };
+      return { ok: true, state: panelState({ db, cfg, engine, clock, env, home }) };
     }
     if (action === 'scheduler-resume') {
       engine.scheduler.resume();
-      return { ok: true, state: panelState({ db, cfg, engine, clock }) };
+      return { ok: true, state: panelState({ db, cfg, engine, clock, env, home }) };
     }
     if (action === 'scheduler-run') {
       void engine.scheduler.run({ forced: true, isIdle: true, reason: 'panel' });
-      return { ok: true, state: panelState({ db, cfg, engine, clock }) };
+      return { ok: true, state: panelState({ db, cfg, engine, clock, env, home }) };
     }
     if (action === 'archive-memory') {
       if (!input.id) return { ok: false, error: '缺少记忆 id' };
       setMemoryStatus(db, tokenizer, String(input.id), 'archived', { reason: 'settings page', now });
-      return { ok: true, state: panelState({ db, cfg, engine, clock }) };
+      return { ok: true, state: panelState({ db, cfg, engine, clock, env, home }) };
+    }
+    if (action === 'delete-memory') {
+      if (cfg.security?.physicalDelete !== 'explicit') {
+        return { ok: false, error: '物理删除未启用：需要 security.physicalDelete = explicit' };
+      }
+      if (!input.id) return { ok: false, error: '缺少记忆 id' };
+      if (String(input.confirm ?? '').toUpperCase() !== 'DELETE') {
+        return { ok: false, error: '请输入 DELETE 以确认永久删除' };
+      }
+      const row = getMemory(db, String(input.id));
+      if (!row) return { ok: false, error: '记忆不存在或已被删除' };
+      const created = createProposal(
+        db,
+        cfg,
+        {
+          kind: 'physical_delete',
+          projectId: row.project_id,
+          origin: 'panel',
+          confidence: 1,
+          payload: { target: 'memory', id: row.id, reason: 'settings page: typed DELETE confirmation' },
+          now,
+        },
+        deps,
+      );
+      if (!created.ok) {
+        return { ok: false, error: `删除被拦截：${(created.reasons ?? []).map((hit) => hit.id ?? hit).join(', ') || '未知原因'}` };
+      }
+      if (created.path !== 'ask') {
+        return { ok: false, error: '高风险删除未进入人工确认，已拒绝执行' };
+      }
+      const approved = approveProposal(
+        db,
+        cfg,
+        created.proposal.id,
+        { actor: 'user', note: 'settings page: typed DELETE confirmation', now },
+        deps,
+      );
+      return {
+        ok: true,
+        state: panelState({ db, cfg, engine, clock, env, home }),
+        purged: approved?.applied?.purged ?? null,
+      };
+    }
+    if (action === 'import-native-skill') {
+      if (cfg.nativeSkills?.enabled === false) {
+        return { ok: false, error: 'DSH 技能发现已关闭' };
+      }
+      if (!input.name && !input.path) return { ok: false, error: '缺少要导入的技能' };
+      const found = scanNativeSkills({ env, home, cfg, now }).skills.find(
+        (item) => item.name === String(input.name ?? '') || item.sourcePath === String(input.path ?? ''),
+      );
+      if (!found) return { ok: false, error: '没有找到该 DSH 技能（可能已被移除）' };
+      const existing = getSkill(db, found.name);
+      const current = currentVersion(db, existing);
+      if (current && sha1(String(current.content).trim()) === sha1(String(found.content).trim())) {
+        return { ok: false, error: '本地内容与已导入版本一致，无需更新' };
+      }
+      const saved = saveSkill(db, cfg, {
+        name: found.name,
+        description: found.description || found.dirName,
+        whenToUse: found.whenToUse || null,
+        content: found.content,
+        frontmatter: {
+          name: found.name,
+          version: found.version,
+          origin: found.origin,
+          sourcePath: found.sourcePath,
+        },
+        source: `dsh-native:${found.origin}:${found.sourcePath}`,
+        actor: 'user',
+        projectId: null,
+        changeReason: `import DSH skill ${found.dirName}${found.version ? ` v${found.version}` : ''}`,
+        now,
+      });
+      engine?.invalidate?.();
+      return {
+        ok: true,
+        state: panelState({ db, cfg, engine, clock, env, home }),
+        imported: { name: found.name, action: saved.action, version: saved.version },
+      };
     }
     if (action === 'rollback-skill') {
       if (!input.name) return { ok: false, error: '缺少技能名' };
       const version = input.version != null ? Number(input.version) : undefined;
       const result = rollbackSkill(db, { name: String(input.name), version, actor: 'user', now });
       engine?.invalidate?.();
-      return { ok: true, state: panelState({ db, cfg, engine, clock }), rolledBack: result ?? null };
+      return { ok: true, state: panelState({ db, cfg, engine, clock, env, home }), rolledBack: result ?? null };
     }
     return { ok: false, error: `未知操作：${action || '(空)'}` };
   } catch (error) {

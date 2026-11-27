@@ -1,6 +1,6 @@
 # dsh-evolve-ultimate — 设计说明（v0.1）
 
-> 状态：已实现并交付（175 项测试全绿）。
+> 状态：已实现并交付（182 项测试全绿）。
 > 形态：单个 DSH bundle（Host half + 可选 Client half），包名 `dsh-evolve-ultimate`。
 > 基座策略：`dsh-evolve` 等仅作机制参考，**不引入依赖、不包裹、不复制代码**。
 
@@ -148,6 +148,8 @@ C. 观测路径（工具结果返回后）
 - 写入技能后调用 `control.invalidate()` 让 catalog 缓存失效。
 - 同层重名会 throw：创建前用 `skills.list()` 查重，重名且非本插件来源 → 拒绝并提案改名。
 
+**DSH 原生技能只做只读发现**：`src/native-skills.js` 从 `%DSH_HOME%/skills`、`%DSH_PROFILE_DIR%/.dsh/skills` 与配置里的 `nativeSkills.paths` 扫描 `SKILL.md`，解析 frontmatter 得到 name/description/version，面板里单独成组展示。插件**不联网、不执行 git、不写 DSH 技能目录**；「导入/更新版本」把整份正文通过 `saveSkill()` 存进 Evolve 库形成新版本，之后由 Evolve 的版本历史与回滚管理。内容相同时拒绝重复导入。
+
 ### 2.5 cordis.patch.yml 形态（草稿）
 
 ```yaml
@@ -207,7 +209,7 @@ C. 观测路径（工具结果返回后）
 | `meta_json` | 扩展位，禁止模型写控制面字段 |
 
 生命周期：`active → (30d 未命中) stale → (90d 未命中 且 未 pin) archived → (显式删除) tombstone`。
-物理删除：`evolve_purge` + `security.physicalDelete='explicit'` + 高风险人工确认。
+物理删除：`evolve_forget { mode:"delete" }` 或 `evolve_propose(kind:"physical_delete")` + `security.physicalDelete='explicit'` + 高风险人工确认；设置页需输入 `DELETE` 二次确认。底层是 `purgeMemory()` 的 `DELETE FROM memory`，**不可回滚、无 trash 备份**。
 
 ### 3.2 DDL（SQLite，`node:sqlite` 执行）
 
@@ -517,7 +519,7 @@ COMMIT
 
 - FTS5 用**存内容的普通表**（不是 `content=''` 也不做 external content）：分词结果与原文双份，最稳，支持 update/delete/bm25；代价是约 2× 存储（记忆正文 ≤8KB，可接受）。
 - 删除：先 `DELETE FROM memory_fts WHERE memory_id=?`，再改 `status`（软删除时索引仍移除，保证不召回已删内容）。
-- 物理删除只在 `evolve_purge` 内执行，且先备份到 `dataDir/trash/<ts>.jsonl`。
+- 物理删除只在 `applyProposal()` 的 `physical_delete` 分支执行（工具面与设置页共用同一条路径）：记忆走 `purgeMemory()` 真删，技能只置 `tombstone`；**没有 trash 备份**，不可回滚。历史文档里的 `evolve_purge` / `dataDir/trash/<ts>.jsonl` 均不存在于实现。
 
 ---
 
@@ -596,9 +598,12 @@ COMMIT
 | | `skills.materialize` | bool=false | 是否镜像成 `dataDir/skills/*.md` |
 | | `skills.pinProtection` | bool=true | pin 后禁自动归档/删除/重写 |
 | | `skills.maxActive` | int=200 | 超限最久未用的转 stale 提案 |
+| | `skills.maxContentChars` | int=60000 | 单个技能正文上限（原生 SKILL.md 可能超 20KB） |
 | | `skills.autoCreate.minRepeat` | int=3 | 重复需求立案门槛 |
 | | `skills.autoCreate.minConfidence` | number=0.6 | |
 | | `skills.autoCreate.requireApproval` | bool=true | 自动立案也必须人确认（默认保守） |
+| 原生技能 | `nativeSkills.enabled` | bool=true | 设置页只读列出 DSH 已装技能 |
+| | `nativeSkills.paths` | string[]=`[]` | 额外扫描目录；默认取 `%DSH_HOME%/skills` 与 `%DSH_PROFILE_DIR%/.dsh/skills` |
 | 复盘 | `reflect.enabled` | bool=true | |
 | | `reflect.everyNTurns` | int=8 | |
 | | `reflect.onSessionEnd` | bool=true | |
@@ -649,7 +654,7 @@ COMMIT
 | D9 | 同层技能重名会 throw | 契约明确 | 创建前 `skills.list()` 查重；重名 → 提案改名而非覆盖 | 不会把别人技能打挂 |
 | D10 | serial 钩子会拖慢关轮 | `agent/turn-stopping` 是 serial | 只入队 + 50ms 硬超时，任何模型调用都不在此执行 | 交互不变慢 |
 | D11 | 不改写工具结果也能记账，为什么压？ | 压缩改变模型可见内容 | 默认 `compressToolOutputs=false`；开启后只压超长、非错误、非 diff/patch，且账本保留原始 hash | 默认零侵入 |
-| D12 | 物理删除 vs 软删除 | 需求：默认归档 | `tombstone` + `evolve_purge` + 高审批 + trash 备份；模型永远拿不到物理删除权限 | 可恢复 |
+| D12 | 物理删除 vs 软删除 | 需求：默认归档 | 软删用 `archived`/`tombstone`；真删走 `physical_delete` 提案 + 高审批 + 面板 `DELETE` 二次确认，无备份；模型只能提提案，不能自己批准 | 默认可恢复，显式真删不可恢复 |
 | D13 | 同步 SQLite 二进制会跨设备损坏 | WAL 不适合直接同步 | 同步的是**导出物**（JSONL + skills/*.md + config.json），冲突在行级比对，回滚用快照 | 可回滚、可读 diff |
 | D14 | 与已装记忆类插件共存（dsh-myu 等） | 本 profile 已有多个注入型插件 | 表名/工具名/技能 provider 名全部 `evolve` 前缀；注入段 ≤1200 字符、单段；`evolve_status` 报「本插件注入字符数」 | 避免重复注入挤爆预算 |
 | D15 | 会话日志不能加新事件类型 | `practices`：未知 type 会导致 Session 无法重开 | 业务数据全在 SQLite；会话侧只读 `session/event` | 不污染会话格式 |
@@ -818,4 +823,4 @@ turn/end 记账    ┘                    │   ├─ claimTasks()：条件更�
 
 **10 RPM 实测（补充要求）**：真实 provider 连打 12 次，第 10 次返回 `429`，与前 9 次 200 —— 与 `auxRateLimitRpm: 10` 设计一致；本地令牌桶在 burst 用尽后按 6s 间隔放行，第 4 次调用 `waitMs=6000`。限流时 `evolve_recall` 返回 `mode='rrf'` 且仍有候选，主流程不阻塞；回退路径不含任何第二模型。
 
-测试总量：**175 项全通过**（unit 141 + integration 27 + scenario 7）。另外在**真实 Electron 宿主运行时**（Node 24.21 / SQLite 3.53.4 / jieba 原生词典）对**安装后的 profile 软链接产物**跑了一遍完整链路：init → remember → recall → skill_save → approve → skill catalog → skill content → status → scheduler，全部通过（`spike/verify-installed-host.mjs`）。`src/` 与 `index.js` 全文 grep 无 `fetch`/`http(s)://`/`node:https`/`net.connect`，即「无遥测、无外呼」可机械验证。
+测试总量：**182 项全通过**（unit 148 + integration 27 + scenario 7）。另外在**真实 Electron 宿主运行时**（Node 24.21 / SQLite 3.53.4 / jieba 原生词典）对**安装后的 profile 软链接产物**跑了一遍完整链路：init → remember → recall → skill_save → approve → skill catalog → skill content → status → scheduler，全部通过（`spike/verify-installed-host.mjs`）。`src/` 与 `index.js` 全文 grep 无 `fetch`/`http(s)://`/`node:https`/`net.connect`，即「无遥测、无外呼」可机械验证。

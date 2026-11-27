@@ -29,7 +29,7 @@
   <text x="64" y="214" font-family="Microsoft YaHei, PingFang SC, sans-serif" font-size="25" fill="#dbe4ff">让 Agent 记住走过的路，也长出自己的技能</text>
 
   <rect x="64" y="252" width="402" height="44" rx="22" fill="#ffffff" fill-opacity="0.08" stroke="#7dd3fc" stroke-opacity="0.35"/>
-  <text x="265" y="280" text-anchor="middle" font-family="Segoe UI, Microsoft YaHei, sans-serif" font-size="17" fill="#7dd3fc">175 tests · 0 telemetry · DSH 0.2.2-rc.5</text>
+  <text x="265" y="280" text-anchor="middle" font-family="Segoe UI, Microsoft YaHei, sans-serif" font-size="17" fill="#7dd3fc">182 tests · 0 telemetry · DSH 0.2.2-rc.5</text>
 
   <text x="64" y="344" font-family="Microsoft YaHei, PingFang SC, sans-serif" font-size="18" fill="#a9b6d8">长期记忆 · 技能自沉淀 · 分级审批 · 全程审计 · 随时回滚</text>
 

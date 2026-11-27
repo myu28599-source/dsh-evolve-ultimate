@@ -241,15 +241,15 @@
     <text x="874" y="325">一次已应用的变更」。</text>
 
     <text x="874" y="362" font-weight="600" fill="#7dd3fc">③ 技能</text>
-    <text x="874" y="383">只有 v&gt;1 才显示「回滚到 v N-1」；</text>
-    <text x="874" y="401">固定技能不会被自动覆盖。</text>
+    <text x="874" y="383">v&gt;1 时回滚；DSH 原生技能只读列出，</text>
+    <text x="874" y="401">SKILL.md 更新后重新导入会生成新版本。</text>
 
     <text x="874" y="438" font-weight="600" fill="#7dd3fc">④ 记忆</text>
-    <text x="874" y="459">按热度排序；归档 = 不再注入，</text>
-    <text x="874" y="477">但记录还在，可找回。</text>
+    <text x="874" y="459">归档 = 不再注入，可找回；永久删除</text>
+    <text x="874" y="477">需键入 DELETE 确认，不可回滚。</text>
 
     <text x="874" y="514" font-weight="600" fill="#7dd3fc">⑤ 设置</text>
-    <text x="874" y="535">18 个开关 / 数字 / 下拉，只有改动</text>
+    <text x="874" y="535">19 个开关 / 数字 / 下拉，只有改动</text>
     <text x="874" y="553">的项才会提交；保存触发一次插件</text>
     <text x="874" y="571">重启，页面 1.6 秒后自动拉新快照。</text>
 

@@ -1,5 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { makeEngine, ROOT } from '../helpers.js';
 import { ensureProject, remember, getMemory } from '../../src/memory.js';
 import { createProposal } from '../../src/proposal.js';
@@ -47,6 +50,104 @@ test('panel: the composer dock switch is writable through the settings whitelist
     composer: { dockEnabled: true },
   });
   assert.equal(sanitizeConfigPatch({ 'composer.dockEnabled': 'yes' }), null, 'wrong type is dropped');
+});
+
+test('panel: native skill discovery switch is writable through the settings whitelist', () => {
+  assert.deepEqual(sanitizeConfigPatch({ 'nativeSkills.enabled': false }), {
+    nativeSkills: { enabled: false },
+  });
+  assert.equal(sanitizeConfigPatch({ 'nativeSkills.enabled': 'no' }), null);
+});
+
+test('panel: state lists DSH-installed skills as read-only metadata', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'evolve-native-panel-'));
+  const dir = path.join(tmp, 'skills', 'demo-native');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(
+    path.join(dir, 'SKILL.md'),
+    '---\nname: demo-native\ndescription: Demo native skill\nversion: 2.3.0\n---\n\n# Demo\n',
+  );
+  try {
+    const { engine } = makeEngine();
+    const state = panelState({
+      db: engine.db,
+      cfg: engine.cfg,
+      engine,
+      env: { DSH_HOME: tmp },
+      home: tmp,
+    });
+    assert.equal(state.nativeSkills.length, 1);
+    assert.equal(state.nativeSkills[0].name, 'demo-native');
+    assert.equal(state.nativeSkills[0].version, '2.3.0');
+    assert.equal(state.nativeSkills[0].origin, 'dsh-home');
+    assert.equal(state.nativeSkills[0].content, undefined, 'SKILL.md body must not ship in the snapshot');
+    engine.db.close();
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('panel: import-native-skill creates a version, then refuses an unchanged re-import', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'evolve-native-import-'));
+  const dir = path.join(tmp, 'skills', 'demo-native');
+  fs.mkdirSync(dir, { recursive: true });
+  const body = '---\nname: demo-native\ndescription: Demo native skill\nversion: 2.3.0\n---\n\n# Demo\n';
+  fs.writeFileSync(path.join(dir, 'SKILL.md'), body);
+  try {
+    const { engine } = makeEngine();
+    const options = {
+      db: engine.db,
+      cfg: engine.cfg,
+      engine,
+      tokenizer: engine.tokenizer,
+      env: { DSH_HOME: tmp },
+      home: tmp,
+    };
+    const imported = runPanelAction({ ...options, body: { action: 'import-native-skill', name: 'demo-native' } });
+    assert.equal(imported.ok, true);
+    assert.equal(imported.imported.action, 'created');
+    assert.equal(imported.imported.version, 1);
+
+    const again = runPanelAction({ ...options, body: { action: 'import-native-skill', name: 'demo-native' } });
+    assert.equal(again.ok, false);
+    assert.match(again.error, /无需更新/);
+
+    fs.writeFileSync(path.join(dir, 'SKILL.md'), `${body}\nNew step.\n`);
+    const updated = runPanelAction({ ...options, body: { action: 'import-native-skill', name: 'demo-native' } });
+    assert.equal(updated.ok, true);
+    assert.equal(updated.imported.action, 'updated');
+    assert.equal(updated.imported.version, 2);
+    engine.db.close();
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('panel: delete-memory needs a typed confirmation and physically purges the row', () => {
+  const { engine } = makeEngine();
+  seed(engine);
+  const memory = engine.db.get("SELECT id FROM memory WHERE title = '测试记忆'");
+  const options = {
+    db: engine.db,
+    cfg: engine.cfg,
+    engine,
+    tokenizer: engine.tokenizer,
+    clock: () => 1_700_000_500_000,
+  };
+  const missing = runPanelAction({ ...options, body: { action: 'delete-memory', id: memory.id } });
+  assert.equal(missing.ok, false);
+  assert.match(missing.error, /DELETE/);
+  assert.ok(getMemory(engine.db, memory.id));
+
+  const done = runPanelAction({
+    ...options,
+    body: { action: 'delete-memory', id: memory.id, confirm: 'DELETE' },
+  });
+  assert.equal(done.ok, true);
+  assert.equal(done.purged.kind, 'memory');
+  assert.ok(!getMemory(engine.db, memory.id), 'the row must be physically gone');
+  assert.equal(engine.db.get("SELECT status FROM proposal WHERE kind = 'physical_delete'").status, 'applied');
+  engine.db.close();
 });
 
 test('panel: state carries counts, queue, skills, memories and effective config', () => {

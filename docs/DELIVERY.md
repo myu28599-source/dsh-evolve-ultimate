@@ -292,3 +292,23 @@ cannot get property "approval" without inject
 **测试**：**172 项全过**（新增 `panel.test.js` 8 项：补丁校验与夹取、状态快照、批准/拒绝/归档/回滚、config editor 保存、路由挂载与 JSON 响应；`client.test.js` 改为断言三处注册 + 面板离线态渲染）。
 
 **已知限制**：面板读的是全局视图（跨项目聚合），不按会话过滤；保存任意普通字段都会让插件重启一次（Cordis 语义），面板提示"正在重启"并自动刷新；没有 webServer 的 profile 面板显示"未连接"，其余功能不受影响。
+
+---
+
+## 增量 8（永久删除面板化 + DSH 原生技能发现，2026-11-27）
+
+**背景**：设置页记忆区只有「归档」，看起来像不支持永久删除；技能栏只读 Evolve 自己的 SQLite，用户装的 DSH 技能看不到，技能更新没有版本影子。
+
+**变更**：
+
+| 文件 | 变化 |
+|---|---|
+| `src/panel.js` | 新增 `delete-memory` 动作（`physical_delete` 高风险提案 + 用户当场批准 + 键入 `DELETE` 校验）；新增 `import-native-skill`（把 SKILL.md 存成新版本，内容未变则拒绝重复导入）；`panelState()` 增加只读 `nativeSkills` 元数据 |
+| `src/native-skills.js`（新增） | 仅从 `%DSH_HOME%/skills`、`%DSH_PROFILE_DIR%/.dsh/skills` 与 `nativeSkills.paths` 扫描 `SKILL.md`，解析 frontmatter；不联网、不执行 git、不写 DSH 技能目录 |
+| `src/config.js` / `src/skills.js` | 新增 `nativeSkills.enabled/paths` 与 `skills.maxContentChars=60000`（taste-skill 的 SKILL.md 超 20KB） |
+| `client.js` | 记忆区加「永久删除」+ 内联 `DELETE` 输入框；技能区加「DSH 原生技能」只读分组与「导入/更新版本」按钮；设置加「发现 DSH 原生技能」开关 |
+| 文档 | 修正 `ARCHITECTURE.md` 中不存在的 `evolve_purge` / trash 备份描述；README 中英/PANEL/DETAIL 同步；配图 `hero-banner` 与 `panel-settings` 更新 |
+
+**测试**：**182 项全过**（unit 148 + integration 27 + scenario 7），新增 7 项：`native-skills.test.js` 3 项（frontmatter、根目录来源、扫描去重），`panel.test.js` 4 项（发现开关、只读快照、导入/更新、永久删除闸门）。
+
+**已知限制**：DSH 原生技能没有统一 registry，`skill-manager.json` 的 `skillSources` 为空，插件不提供自动更新检查；「导入/更新版本」只把本地 SKILL.md 变更纳入 Evolve 的版本历史与回滚。永久删除仍无 trash 备份，不可回滚。

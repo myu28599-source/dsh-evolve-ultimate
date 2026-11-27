@@ -17,6 +17,8 @@ test('config: defaults are stable and independent between normalisations', () =>
 
 test('config: the composer dock is on by default and can be turned off explicitly', () => {
   assert.equal(DEFAULT_CONFIG.composer.dockEnabled, true);
+  assert.equal(DEFAULT_CONFIG.nativeSkills.enabled, true);
+  assert.equal(DEFAULT_CONFIG.skills.maxContentChars, 60000);
   assert.equal(normalizeConfig({}).composer.dockEnabled, true);
   assert.equal(normalizeConfig({ composer: { dockEnabled: false } }).composer.dockEnabled, false);
 });

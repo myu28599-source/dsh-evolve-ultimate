@@ -468,6 +468,7 @@ window.__ModuleLoader__.load({
 
     function SkillsSection({ state, act, busy }) {
       const rows = state.skills || [];
+      const nativeRows = state.nativeSkills || [];
       return h(
         'div',
         { style: CARD },
@@ -496,11 +497,56 @@ window.__ModuleLoader__.load({
                   : null,
               ),
             ),
+        h('div', { style: { height: 1, background: T.borderSoft, margin: '12px 0' } }),
+        h(
+          'div',
+          { style: { display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 8, marginBottom: 8 } },
+          h('span', { style: { color: T.textSoft, fontSize: 13, fontWeight: 700 } }, `DSH 原生技能（${nativeRows.length}）`),
+          h('span', { style: { color: T.muted, fontSize: 11 } }, '只读发现 · 不联网、不改 DSH 技能目录'),
+        ),
+        nativeRows.length === 0
+          ? h('span', { style: MUTED }, '没有发现 DSH 已装技能，或在设置里关闭了技能发现。')
+          : nativeRows.map((row) =>
+              h(
+                'div',
+                { key: `native:${row.name}`, style: TABLE_ROW },
+                h(
+                  'div',
+                  { style: { minWidth: 0, display: 'flex', flexDirection: 'column', gap: 1 } },
+                  h(
+                    'div',
+                    { style: ROW },
+                    h('span', { style: { color: T.text, fontSize: 12, fontWeight: 600 } }, row.name),
+                    row.version ? h(Badge, null, `v${row.version}`) : null,
+                    h(Badge, { color: T.accent }, row.origin === 'dsh-home' ? 'DSH 用户技能' : row.origin === 'profile' ? 'Profile 技能' : '自定义目录'),
+                  ),
+                  row.description ? h('span', { style: { color: T.muted, fontSize: 11, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, row.description) : null,
+                  h('span', { style: { color: T.muted, fontSize: 11 } }, `修改于 ${fmtTime(row.modifiedAt)} · ${row.sourcePath}`),
+                ),
+                h(
+                  'button',
+                  {
+                    type: 'button',
+                    style: { ...BTN, borderColor: T.accent, color: T.accentSoft },
+                    disabled: busy,
+                    onClick: () => act({ action: 'import-native-skill', name: row.name }),
+                  },
+                  '导入/更新版本',
+                ),
+              ),
+            ),
       );
     }
 
     function MemoriesSection({ state, act, busy }) {
       const rows = state.memories || [];
+      const [pendingDelete, setPendingDelete] = React.useState(null);
+      const [confirmText, setConfirmText] = React.useState('');
+      const dangerBtn = { ...BTN, borderColor: T.errorBorder, color: T.error, background: T.errorBg };
+      const clearDelete = () => {
+        setPendingDelete(null);
+        setConfirmText('');
+      };
       return h(
         'div',
         { style: CARD },
@@ -508,27 +554,66 @@ window.__ModuleLoader__.load({
           SectionHead,
           {
             n: 4,
-            tail: h('span', { style: { color: T.muted, fontSize: 11 } }, '按热度排序；归档后不再注入，但可在记忆库里找回。'),
+            tail: h('span', { style: { color: T.muted, fontSize: 11 } }, '按热度排序；归档可找回，永久删除不可回滚。'),
           },
           `记忆（${rows.length}）`,
         ),
         rows.length === 0
           ? h('span', { style: MUTED }, '还没有记忆。让 Agent 记录事实、决策或踩坑经验即可。')
-          : rows.map((row) =>
-              h(
+          : rows.map((row) => {
+              const confirming = pendingDelete === row.id;
+              return h(
                 'div',
-                { key: row.id, style: TABLE_ROW },
+                { key: row.id, style: { ...TABLE_ROW, flexDirection: 'column', alignItems: 'stretch' } },
                 h(
                   'div',
-                  { style: { minWidth: 0, display: 'flex', alignItems: 'center', gap: 8 } },
-                  h(Badge, null, row.kind),
-                  h('span', { style: { color: T.text, fontSize: 12, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, row.title),
-                  h('span', { style: { color: T.muted, fontSize: 11 } }, `命中 ${fmtNum(row.hits)} · ${fmtTime(row.updatedAt)}`),
-                  row.pinned ? h(Badge, { color: T.warn }, '固定') : null,
+                  { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 } },
+                  h(
+                    'div',
+                    { style: { minWidth: 0, display: 'flex', alignItems: 'center', gap: 8 } },
+                    h(Badge, null, row.kind),
+                    h('span', { style: { color: T.text, fontSize: 12, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, row.title),
+                    h('span', { style: { color: T.muted, fontSize: 11 } }, `命中 ${fmtNum(row.hits)} · ${fmtTime(row.updatedAt)}`),
+                    row.pinned ? h(Badge, { color: T.warn }, '固定') : null,
+                  ),
+                  h(
+                    'div',
+                    { style: { display: 'flex', gap: 6, flexShrink: 0 } },
+                    h('button', { type: 'button', style: BTN, disabled: busy, onClick: () => act({ action: 'archive-memory', id: row.id }) }, '归档'),
+                    h(
+                      'button',
+                      { type: 'button', style: dangerBtn, disabled: busy || confirming, onClick: () => { setPendingDelete(row.id); setConfirmText(''); } },
+                      '永久删除',
+                    ),
+                  ),
                 ),
-                h('button', { type: 'button', style: BTN, disabled: busy, onClick: () => act({ action: 'archive-memory', id: row.id }) }, '归档'),
-              ),
-            ),
+                confirming
+                  ? h(
+                      'div',
+                      { style: { display: 'flex', alignItems: 'center', gap: 8, marginTop: 8, padding: 8, borderRadius: 8, border: `1px solid ${T.errorBorder}`, background: T.errorBg } },
+                      h('span', { style: { color: T.error, fontSize: 11, flex: 1 } }, `将物理删除「${row.title}」，不可回滚。输入 DELETE 确认：`),
+                      h('input', {
+                        type: 'text',
+                        value: confirmText,
+                        onChange: (event) => setConfirmText(event.target.value),
+                        placeholder: 'DELETE',
+                        style: { ...INPUT, width: 92 },
+                      }),
+                      h('button', { type: 'button', style: BTN, disabled: busy, onClick: clearDelete }, '取消'),
+                      h(
+                        'button',
+                        {
+                          type: 'button',
+                          style: dangerBtn,
+                          disabled: busy || confirmText !== 'DELETE',
+                          onClick: () => act({ action: 'delete-memory', id: row.id, confirm: confirmText }).then(clearDelete),
+                        },
+                        '确认永久删除',
+                      ),
+                    )
+                  : null,
+              );
+            }),
       );
     }
 
@@ -546,6 +631,7 @@ window.__ModuleLoader__.load({
       { path: 'approval.lowRiskAuto', label: '低危自动落库', type: 'switch', hint: '踩坑记忆、归档不需要再批准' },
       { path: 'approval.mediumRequiresConfirm', label: '中危需确认', type: 'switch' },
       { path: 'composer.dockEnabled', label: '会话审批按钮', type: 'switch', hint: '关掉后输入框下方不再显示 Evolve 快捷按钮' },
+      { path: 'nativeSkills.enabled', label: '发现 DSH 原生技能', type: 'switch', hint: '在技能栏只读列出 DSH 已装技能，可导入为带版本历史的 Evolve 技能' },
       { path: 'ledger.enabled', label: 'Token 账本', type: 'switch' },
       { path: 'ledger.compressToolOutputs', label: '压缩工具输出', type: 'switch' },
       { path: 'sync.enabled', label: '多设备同步', type: 'switch' },

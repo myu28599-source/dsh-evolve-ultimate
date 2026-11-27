@@ -67,7 +67,8 @@ export function saveSkill(db, cfg, input) {
   const now = input.now ?? Date.now();
   const content = String(input.content ?? '').trim();
   if (!content) throw new Error('evolve: skill content is required');
-  if (content.length > 20000) throw new Error('evolve: skill content exceeds 20000 characters');
+  const maxContentChars = Math.trunc(Number(cfg?.skills?.maxContentChars) || 60000);
+  if (content.length > maxContentChars) throw new Error(`evolve: skill content exceeds ${maxContentChars} characters`);
   const description = String(input.description ?? '').trim() || content.split('\n')[0].slice(0, 160);
   const whenToUse = input.whenToUse != null ? String(input.whenToUse).trim() : null;
   const actor = String(input.actor ?? 'model');
