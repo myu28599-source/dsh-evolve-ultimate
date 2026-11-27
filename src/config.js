@@ -1,0 +1,220 @@
+/**
+ * Configuration: code-level defaults plus a tolerant deep merge.
+ *
+ * The plugin deliberately does not export a schemastery `Config`: a schema
+ * mismatch at activation disables the whole plugin, and every key here is
+ * already validated by `normalize()` before use. Users change these keys in
+ * `cordis.patch.yml`, which survives upgrades.
+ */
+
+export const DEFAULT_CONFIG = {
+  enabled: true,
+  dataDir: '',
+  logLevel: 'info',
+  project: { mode: 'auto', followSubagents: true },
+  recall: {
+    enabled: true,
+    bm25Pool: 40,
+    bigramPool: 40,
+    fusion: 'rrf',
+    rrfK: 60,
+    bm25Weights: { title: 3, body: 1, tags: 2 },
+    minScore: 0.15,
+    tokenizer: 'jieba',
+    vector: { enabled: false },
+  },
+  inject: {
+    budgetChars: 1200,
+    hardCapChars: 2400,
+    maxItems: 8,
+    tiers: [
+      { at: 0.7, keep: 0.6 },
+      { at: 0.9, keep: 0.35 },
+      { at: 1, keep: 0.15 },
+    ],
+    stablePrefix: true,
+  },
+  auxModel: {
+    enabled: 'auto',
+    provider: 'agnes',
+    model: 'agnes-3.0-flash',
+    fallback: 'deterministic',
+    maxCandidates: 60,
+    maxInputChars: 60000,
+    temperature: 0.2,
+    timeoutMs: 25000,
+    rpm: 10,
+    burst: 3,
+    retry: { max: 2, baseMs: 800, jitter: 0.3 },
+    onRateLimited: 'rrf',
+  },
+  memory: {
+    softDeleteOnly: true,
+    decayHalfLifeDays: 45,
+    staleAfterDays: 30,
+    archiveAfterDays: 90,
+    mergeSimilarity: 0.86,
+    conflictPolicy: 'mark',
+    maxBodyChars: 8000,
+  },
+  skills: {
+    enabled: true,
+    providerName: 'evolve-ultimate',
+    materialize: false,
+    pinProtection: true,
+    maxActive: 200,
+    autoCreate: { minRepeat: 3, minConfidence: 0.6, requireApproval: true },
+  },
+  reflect: {
+    enabled: true,
+    everyNTurns: 8,
+    onSessionEnd: true,
+    minConfidence: 0.55,
+    maxTraceChars: 80000,
+    evidenceRequired: true,
+  },
+  patrol: {
+    enabled: true,
+    idleMinutes: 20,
+    quietHours: [2, 6],
+    maxActions: 30,
+    budgetTokens: 20000,
+    dedupe: true,
+    linkGraph: true,
+    skillAudit: true,
+  },
+  scheduler: {
+    enabled: true,
+    interval_minutes: 45,
+    idle_only: false,
+    night_window: [2, 6],
+    max_concurrency: 1,
+    misfire_grace_minutes: 10,
+  },
+  ledger: {
+    enabled: true,
+    compressToolOutputs: false,
+    compressOverChars: 4000,
+    keepHead: 1200,
+    keepTail: 600,
+    retentionDays: 90,
+  },
+  approval: {
+    mode: 'tiered',
+    lowRiskAuto: false,
+    mediumRequiresConfirm: true,
+    highRisk: 'always-ask',
+    numericHotkeys: true,
+  },
+  security: {
+    threatScan: true,
+    maxWritesPerTurn: 20,
+    controlPlane: 'read-only',
+    physicalDelete: 'explicit',
+  },
+  sync: {
+    enabled: false,
+    backend: 'none',
+    path: '',
+    url: '',
+    intervalMinutes: 60,
+    conflictPolicy: 'version-first',
+    snapshotKeep: 10,
+  },
+};
+
+const isPlainObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+
+/** Recursive merge: arrays and scalars replace, plain objects merge. */
+export function mergeConfig(base, override) {
+  if (!isPlainObject(override)) return structuredCloneSafe(base);
+  const out = structuredCloneSafe(base);
+  for (const [key, value] of Object.entries(override)) {
+    if (value === undefined) continue;
+    if (isPlainObject(value) && isPlainObject(out[key])) out[key] = mergeConfig(out[key], value);
+    else out[key] = structuredCloneSafe(value);
+  }
+  return out;
+}
+
+function structuredCloneSafe(value) {
+  if (Array.isArray(value)) return value.map(structuredCloneSafe);
+  if (isPlainObject(value)) {
+    const out = {};
+    for (const [k, v] of Object.entries(value)) out[k] = structuredCloneSafe(v);
+    return out;
+  }
+  return value;
+}
+
+const clampPositive = (value, fallback) => {
+  const n = Number(value);
+  return Number.isFinite(n) && n > 0 ? n : fallback;
+};
+
+/** Merge + coerce the values the engine depends on being sane. */
+export function normalizeConfig(raw = {}) {
+  const source = raw && typeof raw === 'object' ? { ...raw } : {};
+  // `auxModel: agnes/agnes-3.0-flash` is accepted as a shorthand for the pair.
+  if (typeof source.auxModel === 'string') {
+    const [provider, ...rest] = source.auxModel.split('/');
+    const model = rest.join('/');
+    source.auxModel = model ? { provider: provider.trim(), model: model.trim() } : { model: provider.trim() };
+  }
+  // Flat aux keys spelled out in the design note.
+  if (source.auxRateLimitRpm !== undefined) {
+    source.auxModel = { ...(typeof source.auxModel === 'object' ? source.auxModel : {}), rpm: source.auxRateLimitRpm };
+  }
+  if (source.auxFallback !== undefined) {
+    source.auxModel = { ...(typeof source.auxModel === 'object' ? source.auxModel : {}), fallback: source.auxFallback };
+  }
+  const cfg = mergeConfig(DEFAULT_CONFIG, source ?? {});
+  // Scheduler keys are documented in snake_case (as configured in the patch);
+  // camelCase aliases are accepted so either spelling works.
+  const schedulerAliases = {
+    intervalMinutes: 'interval_minutes',
+    idleOnly: 'idle_only',
+    nightWindow: 'night_window',
+    maxConcurrency: 'max_concurrency',
+    misfireGraceMinutes: 'misfire_grace_minutes',
+  };
+  for (const [alias, canonical] of Object.entries(schedulerAliases)) {
+    if (raw?.scheduler?.[alias] !== undefined && raw?.scheduler?.[canonical] === undefined) {
+      cfg.scheduler[canonical] = raw.scheduler[alias];
+    }
+  }
+  cfg.scheduler.interval_minutes = Math.max(5, Math.trunc(clampPositive(cfg.scheduler.interval_minutes, 45)));
+  cfg.scheduler.max_concurrency = Math.min(4, Math.trunc(clampPositive(cfg.scheduler.max_concurrency, 1)));
+  cfg.scheduler.misfire_grace_minutes = Math.max(0, Math.trunc(Number(cfg.scheduler.misfire_grace_minutes) || 0));
+  if (!Array.isArray(cfg.scheduler.night_window) || cfg.scheduler.night_window.length !== 2) {
+    cfg.scheduler.night_window = [2, 6];
+  }
+  cfg.recall.bm25Pool = Math.trunc(clampPositive(cfg.recall.bm25Pool, 40));
+  cfg.recall.bigramPool = Math.trunc(clampPositive(cfg.recall.bigramPool, 40));
+  cfg.recall.rrfK = clampPositive(cfg.recall.rrfK, 60);
+  cfg.inject.budgetChars = Math.trunc(clampPositive(cfg.inject.budgetChars, 1200));
+  cfg.inject.hardCapChars = Math.trunc(clampPositive(cfg.inject.hardCapChars, 2400));
+  if (cfg.inject.hardCapChars < cfg.inject.budgetChars) cfg.inject.hardCapChars = cfg.inject.budgetChars;
+  cfg.inject.maxItems = Math.trunc(clampPositive(cfg.inject.maxItems, 8));
+  cfg.auxModel.maxCandidates = Math.min(120, Math.trunc(clampPositive(cfg.auxModel.maxCandidates, 60)));
+  cfg.auxModel.rpm = Math.max(1, Math.trunc(clampPositive(cfg.auxModel.rpm, 10)));
+  // The only supported fallback is deterministic ordering: no second free model.
+  cfg.auxModel.fallback = 'deterministic';
+  cfg.memory.maxBodyChars = Math.min(8000, Math.trunc(clampPositive(cfg.memory.maxBodyChars, 8000)));
+  cfg.ledger.compressOverChars = Math.trunc(clampPositive(cfg.ledger.compressOverChars, 4000));
+  if (!Array.isArray(cfg.inject.tiers) || cfg.inject.tiers.length === 0) {
+    cfg.inject.tiers = structuredCloneSafe(DEFAULT_CONFIG.inject.tiers);
+  }
+  if (cfg.auxModel.enabled === 'auto') cfg.auxModel.enabled = Boolean(cfg.auxModel.model);
+  return cfg;
+}
+
+/** Resolve `${ENV}`/`%ENV%`-style variables plus `~` in dataDir. */
+export function resolveDataDir(configured, env = process.env, home = '') {
+  const raw = configured && configured.trim() ? configured.trim() : '';
+  const substituted = raw.replace(/\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?/g, (match, name) => env[name] ?? match);
+  const base = substituted
+    ? substituted
+    : `${env.DSH_PROFILE_DIR ?? home}/.dsh-evolve-ultimate`;
+  return base.replace(/^~(?=$|[\\/])/, home);
+}

@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Evolve",
+    "description": "Cross-session memory and self-deposited skills with tiered approval, audit and rollback.",
+    "detail": "docs/DETAIL.md"
+  }
+}

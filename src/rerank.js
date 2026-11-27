@@ -1,0 +1,180 @@
+/**
+ * Reading layer: the optional model-assisted pass over the candidate pool.
+ *
+ * The coarse stage (BM25 + bigram + RRF) nominates 30–120 candidates for free.
+ * This layer asks an auxiliary model to re-rank and synthesise an answer, and
+ * it never becomes a hard dependency: rate limits, timeouts and parse failures
+ * all degrade back to the deterministic RRF order.
+ */
+import { runWithPolicy } from './ratelimit.js';
+
+const SYSTEM = [
+  'You rank memory candidates for a coding assistant.',
+  'For each candidate you keep, output exactly one line:',
+  '<id>\t<relevance 0..1>\t<short reason>',
+  'Use ids exactly as given. Do not invent candidates. No prose, no markdown, no headings.',
+].join('\n');
+
+/** Build the request messages; bodies are clipped so the pool fits the budget. */
+export function buildRankRequest(candidates, query, { maxInputChars = 60000, bodyChars = 400 } = {}) {
+  const header = `Query: ${String(query ?? '').slice(0, 500)}\n\nCandidates (id | kind | title | body):`;
+  const lines = [];
+  let used = header.length;
+  for (const candidate of candidates) {
+    const row = candidate.row ?? candidate;
+    const body = String(row.body ?? '').replace(/\s+/g, ' ').slice(0, bodyChars);
+    const line = `${row.id} | ${row.kind ?? ''} | ${String(row.title ?? '').slice(0, 160)} | ${body}`;
+    if (used + line.length + 1 > maxInputChars) break;
+    used += line.length + 1;
+    lines.push(line);
+  }
+  return {
+    system: SYSTEM,
+    messages: [{ role: 'user', content: [{ type: 'text', text: `${header}\n${lines.join('\n')}` }] }],
+    included: lines.length,
+  };
+}
+
+/** Parse the model's tab-separated ranking; unknown ids and junk lines are dropped. */
+export function parseRanking(text, allowedIds) {
+  const order = [];
+  const seen = new Set();
+  for (const raw of String(text ?? '').split('\n')) {
+    const line = raw.trim();
+    if (!line || line.startsWith('#')) continue;
+    const parts = line.split(/[\t|]+/).map((part) => part.trim());
+    if (parts.length < 2) continue;
+    const [id, scoreText, ...rest] = parts;
+    if (!allowedIds.has(id) || seen.has(id)) continue;
+    const score = Number(scoreText.replace(/[,%]/g, ''));
+    if (!Number.isFinite(score)) continue;
+    seen.add(id);
+    order.push({ id, relevance: Math.max(0, Math.min(1, score)), reason: rest.join(' ').slice(0, 120) });
+  }
+  return order;
+}
+
+/** Drain an async iterable of StreamChunks into text + usage. */
+export async function collectStream(stream, options) {
+  let text = '';
+  let usage = null;
+  let failure = null;
+  for await (const chunk of stream(options)) {
+    if (!chunk) continue;
+    if (chunk.type === 'text-delta') text += chunk.text;
+    else if (chunk.type === 'usage') usage = chunk.usage;
+    else if (chunk.type === 'finish' && chunk.reason?.kind === 'error') failure = chunk.reason.failure;
+    else if (chunk.type === 'finish' && chunk.reason?.kind === 'aborted') failure = chunk.reason.failure;
+  }
+  if (failure) {
+    const error = new Error(failure.message ?? 'aux call failed');
+    error.code = failure.code ?? 'aux_failed';
+    error.status = failure.status;
+    error.retryAfterMs = failure.providerRetryAfterMs;
+    throw error;
+  }
+  return { text, usage };
+}
+
+/**
+ * Re-rank candidates with the auxiliary model.
+ *
+ * @returns {{ok:boolean, mode:'aux'|'rrf', order:object[], answer:string|null,
+ *            degraded:string|null, attempts:number, usage:object|null, included:number}}
+ */
+export async function readCandidates({
+  candidates,
+  query,
+  cfg,
+  stream,
+  limiter = null,
+  sleepFn,
+  random,
+  onAttempt,
+} = {}) {
+  const base = {
+    ok: true,
+    mode: 'rrf',
+    order: candidates.map((candidate) => ({ id: candidate.id, relevance: candidate.relevance ?? candidate.score ?? 0, reason: 'rrf' })),
+    answer: null,
+    degraded: null,
+    attempts: 0,
+    usage: null,
+    included: 0,
+  };
+  if (!cfg.auxModel.enabled || !stream || candidates.length === 0) return base;
+
+  const request = buildRankRequest(candidates, query, { maxInputChars: cfg.auxModel.maxInputChars });
+  const allowed = new Set(candidates.map((candidate) => candidate.id));
+
+  const result = await runWithPolicy(
+    async () => {
+      const { text, usage } = await collectStream(stream, {
+        provider: cfg.auxModel.provider,
+        model: cfg.auxModel.model,
+        system: request.system,
+        messages: request.messages,
+        temperature: cfg.auxModel.temperature,
+        maxTokens: 1200,
+        purpose: 'evolve-recall-rank',
+      });
+      const order = parseRanking(text, allowed);
+      if (order.length === 0) {
+        const error = new Error('aux returned no usable ranking');
+        error.code = 'unparsable';
+        throw error;
+      }
+      return { order, usage, text };
+    },
+    {
+      limiter,
+      retry: cfg.auxModel.retry,
+      timeoutMs: cfg.auxModel.timeoutMs,
+      sleepFn,
+      random,
+      onAttempt,
+    },
+  );
+
+  if (!result.ok) {
+    const degraded = result.degraded;
+    if (degraded === 'rate_limited' && cfg.auxModel.onRateLimited === 'defer') {
+      return { ...base, ok: false, degraded: 'deferred', attempts: result.attempts, included: request.included, retryAfterMs: result.retryAfterMs };
+    }
+    return { ...base, ok: false, degraded, attempts: result.attempts, included: request.included };
+  }
+
+  const ranked = result.value.order;
+  const rankedIds = new Set(ranked.map((entry) => entry.id));
+  // Keep RRF order for anything the model omitted: it was still nominated.
+  const tail = base.order.filter((entry) => !rankedIds.has(entry.id));
+  return {
+    ok: true,
+    mode: 'aux',
+    order: [...ranked, ...tail],
+    answer: null,
+    degraded: null,
+    attempts: result.attempts,
+    usage: result.value.usage,
+    included: request.included,
+  };
+}
+
+/** Apply an aux order onto recalled candidates, recomputing the final score. */
+export function reorder(candidates, order) {
+  const byId = new Map(candidates.map((candidate) => [candidate.id, candidate]));
+  const out = [];
+  for (const [index, entry] of order.entries()) {
+    const candidate = byId.get(entry.id);
+    if (!candidate) continue;
+    byId.delete(entry.id);
+    out.push({
+      ...candidate,
+      relevance: entry.relevance,
+      score: Number((0.25 + entry.relevance * 0.75).toFixed(4)) - index / 1000,
+      auxReason: entry.reason ?? null,
+    });
+  }
+  for (const leftover of byId.values()) out.push(leftover);
+  return out;
+}

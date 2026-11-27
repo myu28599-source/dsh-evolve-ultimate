@@ -1,0 +1,44 @@
+{
+  "name": "dsh-evolve-ultimate",
+  "version": "0.1.0",
+  "type": "module",
+  "repository": "github:myu28599-source/dsh-evolve-ultimate",
+  "description": "Cross-session memory, self-deposited skills, tiered approval, audit and rollback for DeepSeek Harness.",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22.19.0",
+    "dsh": ">=0.2.1-rc.2 <0.3.0"
+  },
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "src/*.js",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "docs",
+    "icon.svg",
+    "README.md"
+  ],
+  "dsh": {
+    "manifestVersion": 1,
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": false,
+      "inject": ["@deepseek-ai/dsh-client-ui-conversation"]
+    }
+  },
+  "optionalDependencies": {
+    "@node-rs/jieba": "^2.0.4"
+  },
+  "scripts": {
+    "test": "node --test \"test/unit/*.test.js\" \"test/integration/*.test.js\" \"test/scenario/*.test.js\""
+  }
+}

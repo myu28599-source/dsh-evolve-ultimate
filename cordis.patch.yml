@@ -1,0 +1,26 @@
+# dsh-evolve-ultimate —— 跨会话记忆 / 技能自沉淀 / 分级审批 / 审计回滚
+# 所有键都有代码内默认值，这里只写你想覆盖的部分。
+- insert:
+    - id: evolve-ultimate
+      name: dsh-evolve-ultimate
+      config:
+        enabled: true
+        recall:
+          enabled: true
+          tokenizer: jieba
+        inject:
+          budgetChars: 1200
+          hardCapChars: 2400
+        # 精读模型：agnes/agnes-3.0-flash；回退只有确定性 RRF，不依赖第二个免费模型
+        auxModel: agnes/agnes-3.0-flash
+        auxFallback: deterministic
+        auxRateLimitRpm: 10
+        approval:
+          mode: tiered
+          lowRiskAuto: false
+        ledger:
+          enabled: true
+          compressToolOutputs: false
+        sync:
+          enabled: false
+          backend: none

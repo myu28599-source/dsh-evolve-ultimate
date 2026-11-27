@@ -1,0 +1,308 @@
+/**
+ * Reflection layer.
+ *
+ * Two sources feed it: the immediate hook (a session ended or reached its turn
+ * budget) and the scheduler backstop (a session that went quiet without a
+ * close). Both funnel into the same idempotent proposals, and every proposal
+ * carries the evidence that produced it.
+ *
+ * The current pass is deterministic — repeated errors become pitfalls,
+ * repeated demands become a skill draft, maintenance runs the lifecycle. A
+ * model-assisted pass can replace the composers without touching the queue,
+ * because quality is a property of the payload, not of the trigger.
+ */
+import { createProposal } from './proposal.js';
+import { consumeSignal, hotSignals } from './signals.js';
+import { auditSkills } from './skills.js';
+import { lifecyclePass, listMemories, similarity } from './memory.js';
+import { pruneLedger } from './ledger.js';
+import { fingerprint } from './text.js';
+import { newId } from './ids.js';
+
+/** Record one closed turn for a session (drives backlog detection). */
+export function noteTurn(db, { sessionId, projectId, turns = 1, now = Date.now() }) {
+  if (!sessionId) return null;
+  const existing = db.get('SELECT * FROM reflect_log WHERE session_id = ?', sessionId);
+  if (!existing) {
+    db.run(
+      'INSERT INTO reflect_log(session_id, project_id, turns, reflected_turns, first_at, last_at) VALUES (?,?,?,0,?,?)',
+      sessionId,
+      projectId ?? null,
+      turns,
+      now,
+      now,
+    );
+  } else {
+    db.run(
+      'UPDATE reflect_log SET turns = turns + ?, last_at = ?, project_id = COALESCE(?, project_id) WHERE session_id = ?',
+      turns,
+      now,
+      projectId ?? null,
+      sessionId,
+    );
+  }
+  return db.get('SELECT * FROM reflect_log WHERE session_id = ?', sessionId);
+}
+
+function hasOpenProposal(db, kind, needle) {
+  return Boolean(
+    db.get(
+      `SELECT id FROM proposal
+        WHERE kind = ? AND status IN ('pending','approved','applied') AND payload_json LIKE ?
+        LIMIT 1`,
+      kind,
+      `%${needle}%`,
+    ),
+  );
+}
+
+const shortHash = (value) => fingerprint(value).slice(0, 6);
+
+function skillDraft(sample) {
+  const name = `task-${shortHash(sample)}`;
+  const description = String(sample ?? 'repeated task').slice(0, 120);
+  const content = [
+    `# ${name}`,
+    '',
+    '## When to use',
+    `Repeat of an earlier request: ${description}`,
+    '',
+    '## Steps',
+    '1. Confirm the request matches the trigger above.',
+    '2. Follow the procedure that worked last time (fill in after review).',
+    '3. Verify the result before reporting it.',
+    '',
+    '> Draft raised by dsh-evolve-ultimate from a repeated request. Review and rewrite the steps before pinning it.',
+  ].join('\n');
+  return { name, description, content };
+}
+
+/**
+ * Reflect one session. Idempotent: a session already reflected up to its
+ * current turn count is skipped.
+ */
+export function reflectSession({ db, cfg, tokenizer, now = Date.now() }, { sessionId, turns, invalidate = null } = {}) {
+  const log = db.get('SELECT * FROM reflect_log WHERE session_id = ?', sessionId);
+  if (!log) return { ok: true, skipped: true, reason: 'unknown-session' };
+  const targetTurns = Number(turns ?? log.turns);
+  if (targetTurns <= Number(log.reflected_turns)) {
+    return { ok: true, skipped: true, reason: 'already-reflected', turns: Number(log.reflected_turns) };
+  }
+  const projectId = log.project_id ?? null;
+  const deps = { tokenizer, invalidate };
+
+  const errors = hotSignals(db, { projectId, kind: 'error', minCount: 3, limit: 10 });
+  const demands = hotSignals(db, {
+    projectId: projectId ?? undefined,
+    kind: 'demand',
+    minCount: cfg.skills.autoCreate.minRepeat,
+    limit: 10,
+  });
+
+  const proposals = [];
+  for (const signal of errors) {
+    const sample = String(signal.sample ?? signal.norm_key);
+    if (!projectId) break;
+    const created = createProposal(
+      db,
+      cfg,
+      {
+        kind: 'memory_write',
+        projectId,
+        origin: 'reflect',
+        sessionId,
+        confidence: 0.6,
+        evidence: [{ quote: sample, count: Number(signal.count) }],
+        payload: {
+          kind: 'pitfall',
+          title: `重复错误：${sample.split(':')[0].slice(0, 60)}`,
+          body: `同一工具/错误组合在本项目出现 ${signal.count} 次：${sample}。失败两次就停下来复盘前置条件，不要继续重试同一路径。`,
+          tags: 'pitfall repeated-error',
+        },
+      },
+      deps,
+    );
+    if (created.ok) {
+      proposals.push(created.proposal.id);
+      if (signal.id) consumeSignal(db, signal.id, created.proposal.id);
+    }
+  }
+
+  for (const signal of demands) {
+    const sample = String(signal.sample ?? signal.norm_key);
+    const draft = skillDraft(sample);
+    if (hasOpenProposal(db, 'skill_create', draft.name)) continue;
+    const created = createProposal(
+      db,
+      cfg,
+      {
+        kind: 'skill_create',
+        projectId: projectId ?? null,
+        origin: 'reflect',
+        sessionId,
+        confidence: Math.min(0.8, cfg.skills.autoCreate.minConfidence),
+        evidence: [{ quote: sample, count: Number(signal.count) }],
+        payload: { ...draft, changeReason: 'repeated demand' },
+      },
+      deps,
+    );
+    if (created.ok) {
+      proposals.push(created.proposal.id);
+      if (signal.id) consumeSignal(db, signal.id, created.proposal.id);
+    }
+  }
+
+  db.run(
+    'UPDATE reflect_log SET reflected_turns = ?, last_reflected_at = ?, project_id = COALESCE(?, project_id) WHERE session_id = ?',
+    targetTurns,
+    now,
+    projectId,
+    sessionId,
+  );
+
+  return {
+    ok: true,
+    skipped: false,
+    sessionId,
+    turns: targetTurns,
+    proposals,
+    signals: { errors: errors.length, demands: demands.length },
+  };
+}
+
+/** Deduplicate near-identical memories into merge proposals. */
+export function proposeMerges({ db, cfg, tokenizer, now = Date.now() }, { projectId }) {
+  const rows = listMemories(db, projectId, { limit: 60 });
+  const merges = [];
+  for (let i = 0; i < rows.length; i += 1) {
+    for (let j = i + 1; j < rows.length; j += 1) {
+      const left = rows[i];
+      const right = rows[j];
+      const score = similarity(tokenizer, `${left.title} ${left.body}`, `${right.title} ${right.body}`);
+      if (score < cfg.memory.mergeSimilarity) continue;
+      const primary = Number(left.heat) >= Number(right.heat) ? left : right;
+      const secondary = primary === left ? right : left;
+      if (hasOpenProposal(db, 'memory_merge', primary.id)) continue;
+      const created = createProposal(
+        db,
+        cfg,
+        {
+          kind: 'memory_merge',
+          projectId,
+          origin: 'patrol',
+          confidence: Number(score.toFixed(3)),
+          evidence: [{ quote: `${left.title} ≈ ${right.title}`, similarity: Number(score.toFixed(3)) }],
+          payload: {
+            ids: [primary.id, secondary.id],
+            title: primary.title,
+            body: primary.body,
+            tags: primary.tags,
+          },
+        },
+        { tokenizer },
+      );
+      if (created.ok) merges.push({ proposalId: created.proposal.id, ids: [primary.id, secondary.id], score });
+      if (merges.length >= 5) return merges;
+    }
+  }
+  return merges;
+}
+
+/** Turn skill-health findings into review proposals (never silent rewrites). */
+export function proposeSkillReviews({ db, cfg, now = Date.now() }, { projectId = null } = {}) {
+  const findings = auditSkills(db, cfg, { projectId, now });
+  const proposals = [];
+  for (const finding of findings) {
+    if (hasOpenProposal(db, 'skill_review', finding.skill)) continue;
+    const created = createProposal(
+      db,
+      cfg,
+      {
+        kind: 'skill_review',
+        projectId,
+        origin: 'patrol',
+        confidence: 0.6,
+        evidence: [{ quote: finding.reasons.join(', '), skill: finding.skill }],
+        payload: {
+          name: finding.skill,
+          reasons: finding.reasons,
+          status: finding.reasons.some((reason) => reason.startsWith('low-success')) ? 'archived' : 'stale',
+          note: 'flagged by skill audit',
+        },
+      },
+      {},
+    );
+    if (created.ok) proposals.push({ proposalId: created.proposal.id, skill: finding.skill, reasons: finding.reasons });
+  }
+  return proposals;
+}
+
+/**
+ * Task handlers for the scheduler. Each returns {ok} or a degradation that the
+ * scheduler turns into a backoff, so a rate-limited provider suspends work
+ * instead of blocking.
+ */
+export function createHandlers({ db, cfg, tokenizer, clock = () => Date.now(), reflectFn = reflectSession }) {
+  return {
+    async reflect_session(task, context) {
+      const now = context?.now ?? clock();
+      const outcome = reflectFn({ db, cfg, tokenizer, now }, { sessionId: task.target, turns: task.payload?.turns });
+      return { ok: true, result: outcome };
+    },
+    async skill_candidate(task, context) {
+      const now = context?.now ?? clock();
+      const sample = String(task.payload?.sample ?? task.target ?? '');
+      const draft = skillDraft(sample);
+      if (hasOpenProposal(db, 'skill_create', draft.name)) {
+        return { ok: true, result: { skipped: 'open-proposal' } };
+      }
+      const created = createProposal(
+        db,
+        cfg,
+        {
+          kind: 'skill_create',
+          projectId: task.project_id ?? null,
+          origin: 'scheduler',
+          confidence: cfg.skills.autoCreate.minConfidence,
+          evidence: [{ quote: sample, count: task.payload?.count ?? null }],
+          payload: { ...draft, changeReason: 'repeated demand (scheduler)' },
+        },
+        { tokenizer },
+      );
+      if (!created.ok) return { ok: false, degraded: 'failed', error: new Error('guard refused skill draft') };
+      if (task.payload?.signalId) consumeSignal(db, task.payload.signalId, created.proposal.id);
+      return { ok: true, result: { proposalId: created.proposal.id } };
+    },
+    async memory_maintenance(task, context) {
+      const now = context?.now ?? clock();
+      const projectId = task.project_id ?? task.target;
+      const lifecycle = lifecyclePass(db, cfg, { projectId, now });
+      const merges = cfg.patrol.dedupe ? proposeMerges({ db, cfg, tokenizer, now }, { projectId }) : [];
+      const pruned = pruneLedger(db, cfg, { now });
+      return { ok: true, result: { lifecycle, merges: merges.length, prunedLedgerRows: pruned } };
+    },
+    async skill_audit(task, context) {
+      const now = context?.now ?? clock();
+      const reviews = cfg.patrol.skillAudit ? proposeSkillReviews({ db, cfg, now }, {}) : [];
+      return { ok: true, result: { reviews: reviews.length, findings: reviews } };
+    },
+  };
+}
+
+/** Persist a reflection digest per session for the audit trail. */
+export function recordReflectionRun(db, { sessionId, proposals, degraded, now = Date.now() }) {
+  const id = newId('rfl', now);
+  db.run(
+    `INSERT INTO patrol_run(id, started_at, finished_at, scope, actions, proposals, status, summary_json)
+     VALUES (?,?,?,?,?,?,?,?)`,
+    id,
+    now,
+    now,
+    'reflect',
+    Array.isArray(proposals) ? proposals.length : 0,
+    Array.isArray(proposals) ? proposals.length : 0,
+    degraded ? 'failed' : 'done',
+    JSON.stringify({ sessionId, degraded: degraded ?? null }),
+  );
+  return id;
+}
