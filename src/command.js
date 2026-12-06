@@ -7,14 +7,20 @@
  *   /evolve reject 2      → reject
  *   /evolve rollback 3    → undo an applied proposal
  *   /evolve status        → health snapshot
+ *   /evolve recall <q>    → search project memories (0-token RRF)
+ *   /evolve audit [n]     → recent audit entries
+ *   /evolve pin <id|name> → pin memory or skill (unpin to release)
  *   /evolve scheduler …   → status | run | pause | resume
- *   /evolve sync …        → status | push | pull | rollback
+ *   /evolve sync …        → status | push | pull | rollback | resolve <id> <choice>
  */
-import { getProposal, numberedQueue, rejectProposal, rollbackProposal } from './proposal.js';
+import { audit, getProposal, numberedQueue, rejectProposal, rollbackProposal } from './proposal.js';
 import { approveProposal } from './proposal.js';
-import { syncOnce, syncStatus } from './sync.js';
+import { getMemory, pinMemory } from './memory.js';
+import { getSkill, pinSkill } from './skills.js';
+import { recall } from './recall.js';
+import { resolveConflict, rollbackFromSnapshot, syncOnce, syncStatus } from './sync.js';
 
-export const ACTIONS = ['list', 'approve', 'reject', 'rollback', 'status', 'scheduler', 'sync', 'help'];
+export const ACTIONS = ['list', 'approve', 'reject', 'rollback', 'status', 'recall', 'audit', 'pin', 'unpin', 'scheduler', 'sync', 'help'];
 
 /** Parse one `/evolve` line. A bare number is treated as `approve <n>`. */
 export function parseEvolveInput(rawInput) {
@@ -25,7 +31,10 @@ export function parseEvolveInput(rawInput) {
   const action = head.toLowerCase();
   if (!ACTIONS.includes(action)) return { action: 'help', arg: null, sub: null, unknown: head };
   if (action === 'scheduler' || action === 'sync') {
-    return { action, arg: null, sub: (rest[0] ?? 'status').toLowerCase() };
+    return { action, arg: rest[1] ?? null, sub: (rest[0] ?? 'status').toLowerCase() };
+  }
+  if (action === 'recall') {
+    return { action, arg: rest.join(' ').trim() || null, sub: null };
   }
   return { action, arg: rest[0] ?? null, sub: null };
 }
@@ -106,6 +115,7 @@ export function createEvolveCommand({ db, cfg, tokenizer, clock = () => Date.now
     input: { hint: '回车=队列 · 数字=批准 · reject 2 · rollback 2 · status · scheduler · sync' },
     async handler(invocation) {
       const { action, arg, sub, unknown } = parseEvolveInput(invocation?.rawInput);
+      const rawTokens = String(invocation?.rawInput ?? '').trim().split(/\s+/).filter(Boolean);
       const now = clock();
       try {
         switch (action) {
@@ -131,6 +141,48 @@ export function createEvolveCommand({ db, cfg, tokenizer, clock = () => Date.now
           }
           case 'status':
             return { kind: 'success', text: formatStatus(engine.status()) };
+          case 'recall': {
+            if (!arg) return { kind: 'error', text: '用法：/evolve recall <关键词>' };
+            const project = engine.resolveProject(invocation);
+            const res = recall(db, tokenizer, cfg, { projectId: project.projectId, query: arg, limit: 8, now });
+            if (res.candidates.length === 0) return { kind: 'success', text: `没有找到与 "${arg}" 相关的记忆。` };
+            const lines = res.candidates.map(
+              (c, i) => `${i + 1}. [${c.row.kind}] ${c.row.title} (${c.id}, score=${c.score.toFixed(2)})`,
+            );
+            return { kind: 'success', text: lines.join('\n') };
+          }
+          case 'audit': {
+            const limit = Math.max(1, Math.min(30, Number(arg) || 10));
+            const rows = db.all(
+              'SELECT at, actor, action, target_kind, target_id, decision, note FROM audit ORDER BY at DESC LIMIT ?',
+              limit,
+            );
+            if (rows.length === 0) return { kind: 'success', text: '暂无审计记录。' };
+            const lines = rows.map(
+              (r) => `${new Date(Number(r.at)).toISOString().slice(0, 19).replace('T', ' ')} · ${r.actor} · ${r.action} · ${r.target_kind}:${r.target_id} [${r.decision}]${r.note ? ` (${r.note})` : ''}`,
+            );
+            return { kind: 'success', text: lines.join('\n') };
+          }
+          case 'pin':
+          case 'unpin': {
+            if (!arg) return { kind: 'error', text: `用法：/evolve ${action} <记忆id|技能名>` };
+            const pinned = action === 'pin';
+            const mem = getMemory(db, arg);
+            if (mem) {
+              pinMemory(db, mem.id, pinned, { now });
+              audit(db, { at: now, actor: 'user', action: pinned ? 'memory.pinned' : 'memory.unpinned', targetKind: 'memory', targetId: mem.id, projectId: mem.project_id, decision: 'applied', note: 'slash command' });
+              engine?.bumpWrite?.();
+              return { kind: 'success', text: `已${pinned ? '固定' : '取消固定'}记忆 ${mem.id} (${mem.title})` };
+            }
+            const skill = getSkill(db, arg);
+            if (skill) {
+              pinSkill(db, skill.name, pinned, { now });
+              audit(db, { at: now, actor: 'user', action: pinned ? 'skill.pinned' : 'skill.unpinned', targetKind: 'skill', targetId: skill.id, projectId: skill.project_id, decision: 'applied', note: 'slash command' });
+              engine?.invalidate?.();
+              return { kind: 'success', text: `已${pinned ? '固定' : '取消固定'}技能 ${skill.name}` };
+            }
+            return { kind: 'error', text: `找不到记忆或技能：${arg}` };
+          }
           case 'scheduler': {
             if (sub === 'run') {
               const result = await engine.scheduler.run({ forced: true, isIdle: true, reason: 'command' });
@@ -141,9 +193,22 @@ export function createEvolveCommand({ db, cfg, tokenizer, clock = () => Date.now
             return { kind: 'success', text: formatScheduler(engine.scheduler.status()) };
           }
           case 'sync': {
-            if (sub === 'push' || sub === 'pull' || sub === 'rollback') {
-              const summary = syncOnce({ db, cfg, tokenizer, dir: engine.syncDir, now, direction: sub === 'rollback' ? 'pull' : sub });
+            if (sub === 'push' || sub === 'pull') {
+              const summary = syncOnce({ db, cfg, tokenizer, dir: engine.syncDir, now, direction: sub });
               return { kind: summary.ok ? 'success' : 'error', text: `sync ${sub}: ${JSON.stringify(summary)}` };
+            }
+            if (sub === 'rollback') {
+              const summary = rollbackFromSnapshot({ db, tokenizer, dir: engine.syncDir, now });
+              return { kind: summary.ok ? 'success' : 'error', text: `sync rollback: ${JSON.stringify(summary)}` };
+            }
+            if (sub === 'resolve') {
+              const conflictId = rawTokens[2] ?? null;
+              const choice = rawTokens[3] ?? null;
+              if (!conflictId || !['keep-local', 'keep-remote'].includes(choice)) {
+                return { kind: 'error', text: '用法：/evolve sync resolve <conflictId> <keep-local|keep-remote>' };
+              }
+              const summary = resolveConflict({ db, tokenizer, cfg, conflictId, choice, actor: 'user', now });
+              return { kind: summary.ok ? 'success' : 'error', text: `sync resolve: ${JSON.stringify(summary)}` };
             }
             return { kind: 'success', text: formatSync(syncStatus(db, cfg)) };
           }
@@ -157,8 +222,11 @@ export function createEvolveCommand({ db, cfg, tokenizer, clock = () => Date.now
                 '/evolve reject 2      拒绝 #2',
                 '/evolve rollback 3    撤销 #3',
                 '/evolve status        健康快照',
+                '/evolve recall <词>   零 token 检索当前项目记忆',
+                '/evolve audit [条数]  查看最近审计记录',
+                '/evolve pin|unpin <id|技能名>  固定/取消固定记忆或技能',
                 '/evolve scheduler     巡检状态（run/pause/resume 可选）',
-                '/evolve sync          同步状态（push/pull/rollback 可选）',
+                '/evolve sync          同步状态（push/pull/rollback/resolve 可选）',
               ].join('\n'),
             };
         }

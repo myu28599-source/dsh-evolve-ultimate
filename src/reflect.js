@@ -58,8 +58,25 @@ function hasOpenProposal(db, kind, needle) {
 
 const shortHash = (value) => fingerprint(value).slice(0, 6);
 
-function skillDraft(sample) {
+function skillDraft(sample, auxDraft = null) {
   const name = `task-${shortHash(sample)}`;
+  if (auxDraft && auxDraft.description && Array.isArray(auxDraft.steps) && auxDraft.steps.length > 0) {
+    const description = String(auxDraft.description).slice(0, 120);
+    const whenToUse = String(auxDraft.whenToUse || `Repeat of an earlier request: ${description}`).slice(0, 200);
+    const stepsLines = auxDraft.steps.map((step, index) => `${index + 1}. ${step}`);
+    const content = [
+      `# ${name}`,
+      '',
+      '## When to use',
+      whenToUse,
+      '',
+      '## Steps',
+      ...stepsLines,
+      '',
+      '> Draft synthesised by dsh-evolve-ultimate (auxModel) from a repeated request. Review before pinning.',
+    ].join('\n');
+    return { name, description, content, mode: 'aux' };
+  }
   const description = String(sample ?? 'repeated task').slice(0, 120);
   const content = [
     `# ${name}`,
@@ -74,14 +91,14 @@ function skillDraft(sample) {
     '',
     '> Draft raised by dsh-evolve-ultimate from a repeated request. Review and rewrite the steps before pinning it.',
   ].join('\n');
-  return { name, description, content };
+  return { name, description, content, mode: 'deterministic' };
 }
 
 /**
  * Reflect one session. Idempotent: a session already reflected up to its
  * current turn count is skipped.
  */
-export function reflectSession({ db, cfg, tokenizer, now = Date.now() }, { sessionId, turns, invalidate = null } = {}) {
+export function reflectSession({ db, cfg, tokenizer, now = Date.now() }, { sessionId, turns, invalidate = null, overrides = null } = {}) {
   const log = db.get('SELECT * FROM reflect_log WHERE session_id = ?', sessionId);
   if (!log) return { ok: true, skipped: true, reason: 'unknown-session' };
   const targetTurns = Number(turns ?? log.turns);
@@ -103,6 +120,7 @@ export function reflectSession({ db, cfg, tokenizer, now = Date.now() }, { sessi
   for (const signal of errors) {
     const sample = String(signal.sample ?? signal.norm_key);
     if (!projectId) break;
+    const auxPitfall = overrides?.pitfalls?.get(signal.norm_key) ?? null;
     const created = createProposal(
       db,
       cfg,
@@ -111,12 +129,14 @@ export function reflectSession({ db, cfg, tokenizer, now = Date.now() }, { sessi
         projectId,
         origin: 'reflect',
         sessionId,
-        confidence: 0.6,
+        confidence: auxPitfall ? 0.72 : 0.6,
         evidence: [{ quote: sample, count: Number(signal.count) }],
         payload: {
           kind: 'pitfall',
-          title: `重复错误：${sample.split(':')[0].slice(0, 60)}`,
-          body: `同一工具/错误组合在本项目出现 ${signal.count} 次：${sample}。失败两次就停下来复盘前置条件，不要继续重试同一路径。`,
+          title: auxPitfall?.title || `重复错误：${sample.split(':')[0].slice(0, 60)}`,
+          body:
+            auxPitfall?.body ||
+            `同一工具/错误组合在本项目出现 ${signal.count} 次：${sample}。失败两次就停下来复盘前置条件，不要继续重试同一路径。`,
           tags: 'pitfall repeated-error',
         },
       },
@@ -130,7 +150,8 @@ export function reflectSession({ db, cfg, tokenizer, now = Date.now() }, { sessi
 
   for (const signal of demands) {
     const sample = String(signal.sample ?? signal.norm_key);
-    const draft = skillDraft(sample);
+    const auxDraft = overrides?.skills?.get(signal.norm_key) ?? null;
+    const draft = skillDraft(sample, auxDraft);
     if (hasOpenProposal(db, 'skill_create', draft.name)) continue;
     const created = createProposal(
       db,
@@ -142,7 +163,12 @@ export function reflectSession({ db, cfg, tokenizer, now = Date.now() }, { sessi
         sessionId,
         confidence: Math.min(0.8, cfg.skills.autoCreate.minConfidence),
         evidence: [{ quote: sample, count: Number(signal.count) }],
-        payload: { ...draft, changeReason: 'repeated demand' },
+        payload: {
+          name: draft.name,
+          description: draft.description,
+          content: draft.content,
+          changeReason: draft.mode === 'aux' ? 'repeated demand (aux)' : 'repeated demand',
+        },
       },
       deps,
     );
@@ -168,6 +194,46 @@ export function reflectSession({ db, cfg, tokenizer, now = Date.now() }, { sessi
     proposals,
     signals: { errors: errors.length, demands: demands.length },
   };
+}
+
+/**
+ * Reflect one session with optional auxModel synthesis for pitfall summaries and
+ * skill drafts. Falls back cleanly to deterministic templates when aux is
+ * unavailable, rate-limited, or returns unparsable output.
+ */
+export async function reflectSessionWithAux({ db, cfg, tokenizer, aux = null, now = Date.now() }, { sessionId, turns, invalidate = null } = {}) {
+  const log = db.get('SELECT * FROM reflect_log WHERE session_id = ?', sessionId);
+  if (!log) return { ok: true, skipped: true, reason: 'unknown-session' };
+  const targetTurns = Number(turns ?? log.turns);
+  if (targetTurns <= Number(log.reflected_turns)) {
+    return { ok: true, skipped: true, reason: 'already-reflected', turns: Number(log.reflected_turns) };
+  }
+  const overrides = { pitfalls: new Map(), skills: new Map() };
+  if (aux?.available) {
+    const projectId = log.project_id ?? null;
+    if (projectId && typeof aux.summarizePitfall === 'function') {
+      const errors = hotSignals(db, { projectId, kind: 'error', minCount: 3, limit: 10 });
+      for (const signal of errors) {
+        const sample = String(signal.sample ?? signal.norm_key);
+        const res = await aux.summarizePitfall({ sample, count: Number(signal.count) });
+        if (res?.ok && res.pitfall) overrides.pitfalls.set(signal.norm_key, res.pitfall);
+      }
+    }
+    if (typeof aux.draftSkill === 'function') {
+      const demands = hotSignals(db, {
+        projectId: projectId ?? undefined,
+        kind: 'demand',
+        minCount: cfg.skills.autoCreate.minRepeat,
+        limit: 10,
+      });
+      for (const signal of demands) {
+        const sample = String(signal.sample ?? signal.norm_key);
+        const res = await aux.draftSkill({ sample, count: Number(signal.count) });
+        if (res?.ok && res.draft) overrides.skills.set(signal.norm_key, res.draft);
+      }
+    }
+  }
+  return reflectSession({ db, cfg, tokenizer, now }, { sessionId, turns, invalidate, overrides });
 }
 
 /** Deduplicate near-identical memories into merge proposals. */
@@ -242,17 +308,26 @@ export function proposeSkillReviews({ db, cfg, now = Date.now() }, { projectId =
  * scheduler turns into a backoff, so a rate-limited provider suspends work
  * instead of blocking.
  */
-export function createHandlers({ db, cfg, tokenizer, clock = () => Date.now(), reflectFn = reflectSession }) {
+export function createHandlers({ db, cfg, tokenizer, clock = () => Date.now(), aux = null, reflectFn = null }) {
   return {
     async reflect_session(task, context) {
       const now = context?.now ?? clock();
-      const outcome = reflectFn({ db, cfg, tokenizer, now }, { sessionId: task.target, turns: task.payload?.turns });
+      if (reflectFn) {
+        const outcome = reflectFn({ db, cfg, tokenizer, now }, { sessionId: task.target, turns: task.payload?.turns });
+        return { ok: true, result: outcome };
+      }
+      const outcome = aux?.available
+        ? await reflectSessionWithAux({ db, cfg, tokenizer, aux, now }, { sessionId: task.target, turns: task.payload?.turns })
+        : reflectSession({ db, cfg, tokenizer, now }, { sessionId: task.target, turns: task.payload?.turns });
       return { ok: true, result: outcome };
     },
     async skill_candidate(task, context) {
       const now = context?.now ?? clock();
       const sample = String(task.payload?.sample ?? task.target ?? '');
-      const draft = skillDraft(sample);
+      const auxRes = aux?.available && typeof aux.draftSkill === 'function'
+        ? await aux.draftSkill({ sample, count: task.payload?.count ?? null })
+        : null;
+      const draft = skillDraft(sample, auxRes?.ok ? auxRes.draft : null);
       if (hasOpenProposal(db, 'skill_create', draft.name)) {
         return { ok: true, result: { skipped: 'open-proposal' } };
       }
@@ -265,7 +340,12 @@ export function createHandlers({ db, cfg, tokenizer, clock = () => Date.now(), r
           origin: 'scheduler',
           confidence: cfg.skills.autoCreate.minConfidence,
           evidence: [{ quote: sample, count: task.payload?.count ?? null }],
-          payload: { ...draft, changeReason: 'repeated demand (scheduler)' },
+          payload: {
+            name: draft.name,
+            description: draft.description,
+            content: draft.content,
+            changeReason: draft.mode === 'aux' ? 'repeated demand (scheduler, aux)' : 'repeated demand (scheduler)',
+          },
         },
         { tokenizer },
       );

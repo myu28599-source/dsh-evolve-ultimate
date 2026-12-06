@@ -178,3 +178,151 @@ export function reorder(candidates, order) {
   for (const leftover of byId.values()) out.push(leftover);
   return out;
 }
+
+function parseJsonObject(text) {
+  const raw = String(text ?? '')
+    .trim()
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/\s*```$/i, '')
+    .trim();
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null;
+  } catch {
+    const start = raw.indexOf('{');
+    const end = raw.lastIndexOf('}');
+    if (start >= 0 && end > start) {
+      try {
+        const parsed = JSON.parse(raw.slice(start, end + 1));
+        return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null;
+      } catch {
+        return null;
+      }
+    }
+    return null;
+  }
+}
+
+const DRAFT_SYSTEM = [
+  'You distil a repeated coding-assistant request into a concise, actionable skill draft.',
+  'Output ONLY a single JSON object with keys: "description" (<=120 chars), "whenToUse" (<=200 chars), "steps" (array of 3-6 short imperative strings).',
+  'Do not include markdown fences or any text outside the JSON object.',
+].join('\n');
+
+const PITFALL_SYSTEM = [
+  'You summarise a repeated tool/error pattern into a concise pitfall memory for a coding assistant.',
+  'Output ONLY a single JSON object with keys: "title" (<=80 chars), "body" (<=400 chars, actionable cause + prevention).',
+  'Do not include markdown fences or any text outside the JSON object.',
+].join('\n');
+
+/**
+ * Synthesise a structured skill draft from a repeated demand sample using auxModel.
+ * Degrades cleanly to `{ ok: false, mode: 'deterministic', degraded }` on any failure.
+ */
+export async function draftSkillWithAux({ sample, count = null, cfg, stream, limiter = null, sleepFn, random } = {}) {
+  if (!cfg?.auxModel?.enabled || !stream || !sample) {
+    return { ok: false, mode: 'deterministic', degraded: !cfg?.auxModel?.enabled ? 'disabled' : 'no-stream', draft: null, usage: null };
+  }
+  const prompt = `Repeated request (${count ?? 'multiple'} times):\n${String(sample).slice(0, 1200)}`;
+  const result = await runWithPolicy(
+    async () => {
+      const { text, usage } = await collectStream(stream, {
+        provider: cfg.auxModel.provider,
+        model: cfg.auxModel.model,
+        system: DRAFT_SYSTEM,
+        messages: [{ role: 'user', content: [{ type: 'text', text: prompt }] }],
+        temperature: cfg.auxModel.temperature,
+        maxTokens: 600,
+        purpose: 'evolve-reflect-skill',
+      });
+      const parsed = parseJsonObject(text);
+      const description = String(parsed?.description ?? '').trim().slice(0, 120);
+      const whenToUse = String(parsed?.whenToUse ?? '').trim().slice(0, 200);
+      const steps = Array.isArray(parsed?.steps)
+        ? parsed.steps.map((s) => String(s ?? '').trim()).filter(Boolean).slice(0, 6)
+        : [];
+      if (!description || steps.length === 0) {
+        const error = new Error('aux returned unusable skill draft');
+        error.code = 'unparsable';
+        throw error;
+      }
+      return { description, whenToUse, steps, usage };
+    },
+    {
+      limiter,
+      retry: cfg.auxModel.retry,
+      timeoutMs: cfg.auxModel.timeoutMs,
+      sleepFn,
+      random,
+    },
+  );
+  if (!result.ok) {
+    return { ok: false, mode: 'deterministic', degraded: result.degraded, attempts: result.attempts, draft: null, usage: null };
+  }
+  return {
+    ok: true,
+    mode: 'aux',
+    degraded: null,
+    attempts: result.attempts,
+    usage: result.value.usage,
+    draft: {
+      description: result.value.description,
+      whenToUse: result.value.whenToUse,
+      steps: result.value.steps,
+    },
+  };
+}
+
+/**
+ * Summarise a repeated error signal into an actionable pitfall memory via auxModel.
+ */
+export async function summarizePitfallWithAux({ sample, count = null, cfg, stream, limiter = null, sleepFn, random } = {}) {
+  if (!cfg?.auxModel?.enabled || !stream || !sample) {
+    return { ok: false, mode: 'deterministic', degraded: !cfg?.auxModel?.enabled ? 'disabled' : 'no-stream', pitfall: null, usage: null };
+  }
+  const prompt = `Repeated error (${count ?? 'multiple'} times):\n${String(sample).slice(0, 1200)}`;
+  const result = await runWithPolicy(
+    async () => {
+      const { text, usage } = await collectStream(stream, {
+        provider: cfg.auxModel.provider,
+        model: cfg.auxModel.model,
+        system: PITFALL_SYSTEM,
+        messages: [{ role: 'user', content: [{ type: 'text', text: prompt }] }],
+        temperature: cfg.auxModel.temperature,
+        maxTokens: 320,
+        purpose: 'evolve-reflect-pitfall',
+      });
+      const parsed = parseJsonObject(text);
+      const title = String(parsed?.title ?? '').trim().slice(0, 80);
+      const body = String(parsed?.body ?? '').trim().slice(0, 400);
+      if (!title || !body) {
+        const error = new Error('aux returned unusable pitfall');
+        error.code = 'unparsable';
+        throw error;
+      }
+      return { title, body, usage };
+    },
+    {
+      limiter,
+      retry: cfg.auxModel.retry,
+      timeoutMs: cfg.auxModel.timeoutMs,
+      sleepFn,
+      random,
+    },
+  );
+  if (!result.ok) {
+    return { ok: false, mode: 'deterministic', degraded: result.degraded, attempts: result.attempts, pitfall: null, usage: null };
+  }
+  return {
+    ok: true,
+    mode: 'aux',
+    degraded: null,
+    attempts: result.attempts,
+    usage: result.value.usage,
+    pitfall: {
+      title: result.value.title,
+      body: result.value.body,
+    },
+  };
+}

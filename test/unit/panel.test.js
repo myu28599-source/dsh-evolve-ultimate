@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { makeEngine, ROOT } from '../helpers.js';
 import { ensureProject, remember, getMemory } from '../../src/memory.js';
+import { saveSkill } from '../../src/skills.js';
 import { createProposal } from '../../src/proposal.js';
 import { sanitizeConfigPatch, panelState, runPanelAction, savePanelConfig, installPanelRoutes, ROUTES } from '../../src/panel.js';
 
@@ -334,4 +335,66 @@ test('panel: routes mount on the Host web server and answer JSON', async () => {
   );
   // An empty body is valid JSON ({}), so the answer is the unknown-action error.
   assert.equal(JSON.parse(actionRes.body).ok, false);
+});
+
+test('panel: search-memories, pin/unpin, restore-memory, get-skill and audit work end to end', () => {
+  const { engine } = makeEngine();
+  seed(engine);
+  const mem = engine.db.get("SELECT id FROM memory WHERE title = '测试记忆'");
+
+  // Pin & unpin memory
+  const pinned = runPanelAction({
+    db: engine.db,
+    cfg: engine.cfg,
+    engine,
+    tokenizer: engine.tokenizer,
+    body: { action: 'pin-memory', id: mem.id },
+  });
+  assert.equal(pinned.ok, true);
+  assert.equal(pinned.state.memories[0].pinned, true);
+  assert.ok(pinned.state.memories[0].body.includes('面板测试'));
+  assert.ok(Array.isArray(pinned.state.audit) && pinned.state.audit.length >= 1);
+
+  // Archive then search archived & restore
+  runPanelAction({ db: engine.db, cfg: engine.cfg, engine, tokenizer: engine.tokenizer, body: { action: 'archive-memory', id: mem.id } });
+  const searched = runPanelAction({
+    db: engine.db,
+    cfg: engine.cfg,
+    engine,
+    tokenizer: engine.tokenizer,
+    body: { action: 'search-memories', query: '面板测试', status: 'archived' },
+  });
+  assert.equal(searched.ok, true);
+  assert.equal(searched.memories.length, 1);
+  assert.equal(searched.memories[0].status, 'archived');
+
+  const restored = runPanelAction({ db: engine.db, cfg: engine.cfg, engine, tokenizer: engine.tokenizer, body: { action: 'restore-memory', id: mem.id } });
+  assert.equal(restored.ok, true);
+  assert.equal(getMemory(engine.db, mem.id).status, 'active');
+
+  // Create a skill with 2 versions, inspect via get-skill and pin-skill
+  saveSkill(engine.db, engine.cfg, { name: 'demo-skill', description: 'v1 desc', content: '# v1', actor: 'user', now: 100 });
+  saveSkill(engine.db, engine.cfg, { name: 'demo-skill', description: 'v2 desc', content: '# v2', actor: 'user', now: 200 });
+  const detail = runPanelAction({
+    db: engine.db,
+    cfg: engine.cfg,
+    engine,
+    tokenizer: engine.tokenizer,
+    body: { action: 'get-skill', name: 'demo-skill', version: 1 },
+  });
+  assert.equal(detail.ok, true);
+  assert.equal(detail.skill.content, '# v1');
+  assert.equal(detail.skill.versions.length, 2);
+
+  const pinnedSkill = runPanelAction({
+    db: engine.db,
+    cfg: engine.cfg,
+    engine,
+    tokenizer: engine.tokenizer,
+    body: { action: 'pin-skill', name: 'demo-skill' },
+  });
+  assert.equal(pinnedSkill.ok, true);
+  assert.equal(pinnedSkill.state.skills[0].pinned, true);
+  assert.deepEqual(pinnedSkill.state.skills[0].versions, [1, 2]);
+  engine.db.close();
 });

@@ -8,6 +8,12 @@
 import { ftsQuery } from './text.js';
 
 const ACTIVE_STATUSES = ['active', 'stale'];
+const ALL_SEARCHABLE_STATUSES = ['active', 'stale', 'archived'];
+
+function resolveStatuses(statuses, includeArchived) {
+  if (Array.isArray(statuses) && statuses.length > 0) return statuses;
+  return includeArchived ? ALL_SEARCHABLE_STATUSES : ACTIVE_STATUSES;
+}
 
 export const bm25Confidence = (raw) => {
   // FTS5 bm25() returns a negative number; closer to zero is better.
@@ -16,9 +22,12 @@ export const bm25Confidence = (raw) => {
 };
 
 /** BM25 channel: returns [{ id, rank, raw }] best first. */
-export function searchBm25(db, tokens, { projectId, limit = 40, weights = {} } = {}) {
+export function searchBm25(db, tokens, { projectId, limit = 40, weights = {}, kind = null, statuses = null, includeArchived = false } = {}) {
   const query = ftsQuery(tokens);
   if (!query) return [];
+  const statusList = resolveStatuses(statuses, includeArchived);
+  const statusPlaceholders = statusList.map(() => '?').join(',');
+  const kindClause = kind ? ' AND m.kind = ?' : '';
   const args = [
     Number(weights.id ?? 0),
     Number(weights.title ?? 3),
@@ -26,7 +35,8 @@ export function searchBm25(db, tokens, { projectId, limit = 40, weights = {} } =
     Number(weights.tags ?? 2),
     query,
     projectId,
-    ...ACTIVE_STATUSES,
+    ...statusList,
+    ...(kind ? [kind] : []),
     limit,
   ];
   const rows = db.all(
@@ -36,7 +46,7 @@ export function searchBm25(db, tokens, { projectId, limit = 40, weights = {} } =
        JOIN memory m ON m.id = memory_fts.memory_id
       WHERE memory_fts MATCH ?
         AND m.project_id = ?
-        AND m.status IN (?, ?)
+        AND m.status IN (${statusPlaceholders})${kindClause}
       ORDER BY raw ASC
       LIMIT ?`,
     ...args,
@@ -45,23 +55,27 @@ export function searchBm25(db, tokens, { projectId, limit = 40, weights = {} } =
 }
 
 /** Bigram channel: [{ id, rank, overlap }] best first. */
-export function searchBigram(db, grams, { projectId, limit = 40 } = {}) {
+export function searchBigram(db, grams, { projectId, limit = 40, kind = null, statuses = null, includeArchived = false } = {}) {
   const unique = [...new Set(grams)].filter(Boolean).slice(0, 64);
   if (unique.length === 0) return [];
   const placeholders = unique.map(() => '?').join(',');
+  const statusList = resolveStatuses(statuses, includeArchived);
+  const statusPlaceholders = statusList.map(() => '?').join(',');
+  const kindClause = kind ? ' AND m.kind = ?' : '';
   const rows = db.all(
     `SELECT b.memory_id AS id, COUNT(*) AS overlap
        FROM memory_bigram b
        JOIN memory m ON m.id = b.memory_id
       WHERE b.gram IN (${placeholders})
         AND m.project_id = ?
-        AND m.status IN (?, ?)
+        AND m.status IN (${statusPlaceholders})${kindClause}
       GROUP BY b.memory_id
       ORDER BY overlap DESC, b.memory_id ASC
       LIMIT ?`,
     ...unique,
     projectId,
-    ...ACTIVE_STATUSES,
+    ...statusList,
+    ...(kind ? [kind] : []),
     limit,
   );
   return rows.map((row, index) => ({ id: row.id, rank: index + 1, overlap: Number(row.overlap) }));
@@ -94,7 +108,7 @@ export function recall(
   db,
   tokenizer,
   cfg,
-  { projectId, query, limit, now = Date.now() } = {},
+  { projectId, query, limit, kind = null, includeArchived = false, now = Date.now() } = {},
 ) {
   const tokens = tokenizer.tokenize(query);
   const grams = tokenizer.grams(query);
@@ -103,8 +117,10 @@ export function recall(
     projectId,
     limit: cfg.recall.bm25Pool,
     weights: cfg.recall.bm25Weights,
+    kind,
+    includeArchived,
   });
-  const bigram = searchBigram(db, grams, { projectId, limit: cfg.recall.bigramPool });
+  const bigram = searchBigram(db, grams, { projectId, limit: cfg.recall.bigramPool, kind, includeArchived });
   const fused = fuse({ bm25, bigram }, { k: cfg.recall.rrfK });
 
   const out = [];
@@ -130,6 +146,41 @@ export function recall(
     });
   }
   out.sort((a, b) => b.score - a.score || b.relevance - a.relevance || a.id.localeCompare(b.id));
+  if (includeArchived && out.length < cap) {
+    const seen = new Set(out.map((entry) => entry.id));
+    const terms = [...new Set([...tokens, ...grams.slice(0, 8)])].filter(Boolean).slice(0, 6);
+    if (terms.length > 0) {
+      const kindClause = kind ? ' AND kind = ?' : '';
+      const likeClause = terms.map(() => '(title LIKE ? OR body LIKE ? OR tags LIKE ?)').join(' OR ');
+      const likeArgs = terms.flatMap((t) => {
+        const pat = `%${t}%`;
+        return [pat, pat, pat];
+      });
+      const archivedRows = db.all(
+        `SELECT * FROM memory
+          WHERE project_id = ? AND status = 'archived'${kindClause} AND (${likeClause})
+          ORDER BY updated_at DESC LIMIT ?`,
+        projectId,
+        ...(kind ? [kind] : []),
+        ...likeArgs,
+        cap - out.length,
+      );
+      for (const row of archivedRows) {
+        if (seen.has(row.id)) continue;
+        seen.add(row.id);
+        out.push({
+          id: row.id,
+          score: 0.35,
+          relevance: 0.3,
+          heat: Number(row.heat) || 0,
+          confidence: Number(row.confidence) || 0,
+          decay: decayFactor(row, cfg, now),
+          channels: { archived: 1 },
+          row,
+        });
+      }
+    }
+  }
   return { tokens, grams, candidates: out.slice(0, cap) };
 }
 

@@ -292,3 +292,22 @@ test('budget: empty input renders nothing', () => {
   assert.equal(packed.text, '');
   assert.equal(packed.chars, 0);
 });
+
+test('recall: kind filter and includeArchived narrow or expand candidates', () => {
+  const { db, tokenizer, cfg, project } = setup();
+  const a = remember(db, tokenizer, cfg, { projectId: project.id, kind: 'pitfall', title: '部署端口冲突', body: '端口 8188 被占用', now: 1 });
+  remember(db, tokenizer, cfg, { projectId: project.id, kind: 'decision', title: '部署端口约定', body: '端口 8188 固定用于出图', now: 2 });
+  setMemoryStatus(db, tokenizer, a.memory.id, 'archived', { now: 3 });
+
+  const onlyDecision = recall(db, tokenizer, cfg, { projectId: project.id, query: '端口 8188', kind: 'decision' });
+  assert.equal(onlyDecision.candidates.length, 1);
+  assert.equal(onlyDecision.candidates[0].row.kind, 'decision');
+
+  const onlyPitfall = recall(db, tokenizer, cfg, { projectId: project.id, query: '端口 8188', kind: 'pitfall' });
+  assert.equal(onlyPitfall.candidates.length, 0, 'archived pitfall is excluded by default');
+
+  const withArchived = recall(db, tokenizer, cfg, { projectId: project.id, query: '端口 8188', kind: 'pitfall', includeArchived: true });
+  assert.equal(withArchived.candidates.length, 1);
+  assert.equal(withArchived.candidates[0].id, a.memory.id);
+  db.close();
+});

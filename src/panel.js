@@ -13,13 +13,14 @@
  * protection and the irreversible-delete rule apply exactly the same way.
  */
 import os from 'node:os';
-import { numberedQueue, createProposal, approveProposal, rejectProposal, rollbackProposal } from './proposal.js';
-import { currentVersion, getSkill, listSkills, rollbackSkill, saveSkill } from './skills.js';
-import { getMemory, setMemoryStatus } from './memory.js';
+import { audit, numberedQueue, createProposal, approveProposal, rejectProposal, rollbackProposal } from './proposal.js';
+import { currentVersion, getSkill, listSkills, pinSkill, rollbackSkill, saveSkill } from './skills.js';
+import { getMemory, pinMemory, setMemoryStatus } from './memory.js';
 import { nativeSkillSummary, scanNativeSkills } from './native-skills.js';
 import { sha1 } from './text.js';
 import { ledgerSummary } from './ledger.js';
 import { schedulerStatus } from './scheduler.js';
+import { resolveConflict, rollbackFromSnapshot, syncOnce, syncStatus } from './sync.js';
 
 export const ROUTES = {
   state: '/_dsh/evolve-ultimate/state',
@@ -121,12 +122,21 @@ export function panelState({ db, cfg, engine, clock = () => Date.now(), env = pr
        (SELECT COUNT(*) FROM project) AS projects`,
   );
   const scheduler = schedulerStatus(db, cfg, { now });
+  const syncInfo = syncStatus(db, cfg);
   const openConflicts = db.get("SELECT COUNT(*) AS n FROM sync_conflict WHERE status = 'open'");
   const proposals = numberedQueue(db, { projectId: null, limit: 50 });
+  const skillVersions = db.all('SELECT skill_id, version FROM skill_version ORDER BY version ASC');
+  const versionsBySkill = new Map();
+  for (const v of skillVersions) {
+    const arr = versionsBySkill.get(v.skill_id) ?? [];
+    arr.push(Number(v.version));
+    versionsBySkill.set(v.skill_id, arr);
+  }
   const skills = listSkills(db, null, { limit: 50 }).map((row) => ({
     name: row.name,
     description: row.description,
     version: row.current_version,
+    versions: versionsBySkill.get(row.id) ?? [Number(row.current_version || 1)],
     pinned: Boolean(row.pinned),
     calls: Number(row.calls ?? 0),
     successes: Number(row.successes ?? 0),
@@ -140,7 +150,7 @@ export function panelState({ db, cfg, engine, clock = () => Date.now(), env = pr
       : scanNativeSkills({ env, home, cfg, now }).skills.map(nativeSkillSummary);
   const memories = db
     .all(
-      `SELECT id, project_id, kind, title, status, confidence, hits, heat, pinned, updated_at
+      `SELECT id, project_id, kind, title, body, tags, evidence, status, confidence, hits, heat, pinned, updated_at
          FROM memory WHERE status IN ('active','stale')
         ORDER BY heat DESC, updated_at DESC LIMIT 50`,
     )
@@ -149,11 +159,27 @@ export function panelState({ db, cfg, engine, clock = () => Date.now(), env = pr
       projectId: row.project_id,
       kind: row.kind,
       title: row.title,
+      body: String(row.body ?? '').slice(0, 800),
+      tags: row.tags ?? '',
+      evidence: row.evidence ?? null,
       status: row.status,
       confidence: Number(row.confidence),
       hits: Number(row.hits ?? 0),
       pinned: Boolean(row.pinned),
       updatedAt: row.updated_at ?? null,
+    }));
+  const recentAudit = db
+    .all('SELECT id, at, actor, action, target_kind, target_id, project_id, decision, note FROM audit ORDER BY at DESC LIMIT 25')
+    .map((row) => ({
+      id: row.id,
+      at: Number(row.at),
+      actor: row.actor,
+      action: row.action,
+      targetKind: row.target_kind,
+      targetId: row.target_id,
+      projectId: row.project_id ?? null,
+      decision: row.decision,
+      note: row.note ?? null,
     }));
   const applied = db.get("SELECT COUNT(*) AS n FROM proposal WHERE status = 'applied'");
   return {
@@ -181,11 +207,15 @@ export function panelState({ db, cfg, engine, clock = () => Date.now(), env = pr
       enabled: cfg.sync.enabled,
       backend: cfg.sync.backend,
       conflictPolicy: cfg.sync.conflictPolicy,
+      dir: engine?.syncDir ?? null,
+      state: syncInfo.state ?? null,
+      conflicts: syncInfo.conflicts ?? [],
     },
     proposals,
     skills,
     nativeSkills,
     memories,
+    audit: recentAudit,
     config: flattenConfig(cfg),
     now,
   };
@@ -250,7 +280,69 @@ export function runPanelAction({ db, cfg, engine, tokenizer, clock = () => Date.
     if (action === 'archive-memory') {
       if (!input.id) return { ok: false, error: '缺少记忆 id' };
       setMemoryStatus(db, tokenizer, String(input.id), 'archived', { reason: 'settings page', now });
+      engine?.bumpWrite?.();
       return { ok: true, state: panelState({ db, cfg, engine, clock, env, home }) };
+    }
+    if (action === 'restore-memory') {
+      if (!input.id) return { ok: false, error: '缺少记忆 id' };
+      const restored = setMemoryStatus(db, tokenizer, String(input.id), 'active', { reason: 'settings page restore', now });
+      if (!restored) return { ok: false, error: '记忆不存在或已被删除' };
+      audit(db, { at: now, actor: 'user', action: 'memory.restored', targetKind: 'memory', targetId: restored.id, projectId: restored.project_id, decision: 'applied', note: 'settings page' });
+      engine?.bumpWrite?.();
+      return { ok: true, state: panelState({ db, cfg, engine, clock, env, home }) };
+    }
+    if (action === 'pin-memory' || action === 'unpin-memory') {
+      if (!input.id) return { ok: false, error: '缺少记忆 id' };
+      const pinned = action === 'pin-memory';
+      const updated = pinMemory(db, String(input.id), pinned, { now });
+      if (!updated) return { ok: false, error: '记忆不存在或已被删除' };
+      audit(db, { at: now, actor: 'user', action: pinned ? 'memory.pinned' : 'memory.unpinned', targetKind: 'memory', targetId: updated.id, projectId: updated.project_id, decision: 'applied', note: 'settings page' });
+      engine?.bumpWrite?.();
+      return { ok: true, state: panelState({ db, cfg, engine, clock, env, home }) };
+    }
+    if (action === 'search-memories') {
+      const q = String(input.query ?? '').trim();
+      const kind = input.kind ? String(input.kind).trim() : '';
+      const statusFilter = input.status === 'archived'
+        ? ['archived']
+        : input.status === 'all'
+          ? ['active', 'stale', 'archived']
+          : ['active', 'stale'];
+      const placeholders = statusFilter.map(() => '?').join(',');
+      const where = [`status IN (${placeholders})`];
+      const params = [...statusFilter];
+      if (kind) {
+        where.push('kind = ?');
+        params.push(kind);
+      }
+      if (q) {
+        where.push('(title LIKE ? OR body LIKE ? OR tags LIKE ?)');
+        const pat = `%${q}%`;
+        params.push(pat, pat, pat);
+      }
+      const rows = db.all(
+        `SELECT id, project_id, kind, title, body, tags, evidence, status, confidence, hits, heat, pinned, updated_at
+           FROM memory WHERE ${where.join(' AND ')}
+          ORDER BY pinned DESC, heat DESC, updated_at DESC LIMIT 80`,
+        ...params,
+      );
+      return {
+        ok: true,
+        memories: rows.map((row) => ({
+          id: row.id,
+          projectId: row.project_id,
+          kind: row.kind,
+          title: row.title,
+          body: String(row.body ?? '').slice(0, 800),
+          tags: row.tags ?? '',
+          evidence: row.evidence ?? null,
+          status: row.status,
+          confidence: Number(row.confidence),
+          hits: Number(row.hits ?? 0),
+          pinned: Boolean(row.pinned),
+          updatedAt: row.updated_at ?? null,
+        })),
+      };
     }
     if (action === 'delete-memory') {
       if (cfg.security?.physicalDelete !== 'explicit') {
@@ -338,6 +430,78 @@ export function runPanelAction({ db, cfg, engine, tokenizer, clock = () => Date.
       const result = rollbackSkill(db, { name: String(input.name), version, actor: 'user', now });
       engine?.invalidate?.();
       return { ok: true, state: panelState({ db, cfg, engine, clock, env, home }), rolledBack: result ?? null };
+    }
+    if (action === 'pin-skill' || action === 'unpin-skill') {
+      if (!input.name) return { ok: false, error: '缺少技能名' };
+      const pinned = action === 'pin-skill';
+      const updated = pinSkill(db, String(input.name), pinned, { now });
+      if (!updated) return { ok: false, error: '技能不存在' };
+      audit(db, { at: now, actor: 'user', action: pinned ? 'skill.pinned' : 'skill.unpinned', targetKind: 'skill', targetId: updated.id, projectId: updated.project_id, decision: 'applied', note: 'settings page' });
+      engine?.invalidate?.();
+      return { ok: true, state: panelState({ db, cfg, engine, clock, env, home }) };
+    }
+    if (action === 'get-skill') {
+      if (!input.name) return { ok: false, error: '缺少技能名' };
+      const skill = getSkill(db, String(input.name));
+      if (!skill) return { ok: false, error: '技能不存在' };
+      const versions = db.all(
+        'SELECT version, created_at, created_by, change_reason FROM skill_version WHERE skill_id = ? ORDER BY version DESC',
+        skill.id,
+      );
+      const targetVer = input.version != null ? Number(input.version) : Number(skill.current_version);
+      const verRow = db.get(
+        'SELECT version, content, created_at, created_by, change_reason FROM skill_version WHERE skill_id = ? AND version = ?',
+        skill.id,
+        targetVer,
+      ) ?? currentVersion(db, skill);
+      return {
+        ok: true,
+        skill: {
+          name: skill.name,
+          description: skill.description,
+          whenToUse: skill.when_to_use ?? null,
+          version: Number(skill.current_version),
+          viewedVersion: Number(verRow?.version ?? skill.current_version),
+          content: verRow?.content ?? '',
+          pinned: Boolean(skill.pinned),
+          status: skill.status,
+          versions: versions.map((v) => ({
+            version: Number(v.version),
+            createdAt: Number(v.created_at),
+            createdBy: v.created_by,
+            changeReason: v.change_reason ?? '',
+          })),
+        },
+      };
+    }
+    if (action === 'sync-push' || action === 'sync-pull') {
+      const direction = action === 'sync-push' ? 'push' : 'pull';
+      const summary = syncOnce({ db, cfg, tokenizer, dir: engine?.syncDir, now, direction });
+      if (!summary.ok) return { ok: false, error: `同步失败：${summary.reason ?? summary.error ?? 'unknown'}` };
+      if (direction === 'pull') {
+        engine?.bumpWrite?.();
+        engine?.invalidate?.();
+      }
+      return { ok: true, state: panelState({ db, cfg, engine, clock, env, home }), syncResult: summary };
+    }
+    if (action === 'sync-rollback') {
+      const summary = rollbackFromSnapshot({ db, tokenizer, dir: engine?.syncDir, now });
+      if (!summary.ok) return { ok: false, error: `同步回滚失败：${summary.reason ?? 'unknown'}` };
+      engine?.bumpWrite?.();
+      engine?.invalidate?.();
+      return { ok: true, state: panelState({ db, cfg, engine, clock, env, home }), syncResult: summary };
+    }
+    if (action === 'resolve-conflict') {
+      if (!input.id) return { ok: false, error: '缺少冲突 id' };
+      const choice = String(input.choice ?? '');
+      if (!['keep-local', 'keep-remote'].includes(choice)) {
+        return { ok: false, error: 'choice 必须是 keep-local 或 keep-remote' };
+      }
+      const resolved = resolveConflict({ db, tokenizer, cfg, conflictId: String(input.id), choice, actor: 'user', now });
+      if (!resolved.ok) return { ok: false, error: `解决冲突失败：${resolved.reason ?? 'unknown'}` };
+      engine?.bumpWrite?.();
+      engine?.invalidate?.();
+      return { ok: true, state: panelState({ db, cfg, engine, clock, env, home }), resolved };
     }
     return { ok: false, error: `未知操作：${action || '(空)'}` };
   } catch (error) {

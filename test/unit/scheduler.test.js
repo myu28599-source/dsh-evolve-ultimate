@@ -19,7 +19,7 @@ import {
   schedulerStatus,
   setPaused,
 } from '../../src/scheduler.js';
-import { createHandlers, noteTurn, proposeMerges, proposeSkillReviews, reflectSession } from '../../src/reflect.js';
+import { createHandlers, noteTurn, proposeMerges, proposeSkillReviews, reflectSession, reflectSessionWithAux } from '../../src/reflect.js';
 
 const setup = (overrides = {}) => {
   const db = makeDb();
@@ -335,4 +335,32 @@ test('reflect: the memory_maintenance handler runs the lifecycle', async () => {
   const outcome = await handlers.memory_maintenance({ kind: 'memory_maintenance', project_id: project.id, target: project.id }, { now: 10 * 86_400_000 });
   assert.equal(outcome.ok, true);
   assert.equal(outcome.result.lifecycle.staled, 1);
+});
+
+test('reflect: reflectSessionWithAux uses aux synthesis and falls back when degraded', async () => {
+  const { db, cfg, tokenizer, project } = setup();
+  noteTurn(db, { sessionId: 's_aux', projectId: project.id, turns: 3, now: 10 });
+  for (let i = 0; i < 3; i += 1) {
+    bumpSignal(db, cfg, { projectId: project.id, sessionId: 's_aux', kind: 'demand', key: 'deploy-hap', sample: '打包发布 HAP', at: 10 + i });
+    bumpSignal(db, cfg, { projectId: project.id, sessionId: 's_aux', kind: 'error', key: 'hvigor::enoent', sample: 'hvigor: ENOENT java', at: 10 + i });
+  }
+  const aux = {
+    available: true,
+    async draftSkill() {
+      return {
+        ok: true,
+        draft: { description: '打包 HAP 流程', whenToUse: '构建 HarmonyOS 包时', steps: ['检查 JAVA_HOME', '执行 assembleHap'] },
+      };
+    },
+    async summarizePitfall() {
+      return { ok: false, degraded: 'rate_limited', pitfall: null };
+    },
+  };
+  const outcome = await reflectSessionWithAux({ db, cfg, tokenizer, aux, now: 50 }, { sessionId: 's_aux' });
+  assert.equal(outcome.ok, true);
+  assert.equal(outcome.proposals.length, 2);
+  const skillProp = db.get("SELECT payload_json FROM proposal WHERE kind = 'skill_create'");
+  const pitfallProp = db.get("SELECT payload_json FROM proposal WHERE kind = 'memory_write'");
+  assert.match(skillProp.payload_json, /检查 JAVA_HOME/);
+  assert.match(pitfallProp.payload_json, /重复错误/);
 });

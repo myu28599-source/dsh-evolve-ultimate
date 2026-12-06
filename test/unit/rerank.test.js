@@ -1,7 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { makeConfig } from '../helpers.js';
-import { buildRankRequest, collectStream, parseRanking, readCandidates, reorder } from '../../src/rerank.js';
+import {
+  buildRankRequest,
+  collectStream,
+  draftSkillWithAux,
+  parseRanking,
+  readCandidates,
+  reorder,
+  summarizePitfallWithAux,
+} from '../../src/rerank.js';
 import { createRateLimiter, RateLimitError } from '../../src/ratelimit.js';
 
 const candidates = [
@@ -152,4 +160,36 @@ test('aux: collectStream raises on an error finish chunk', async () => {
     yield { type: 'finish', reason: { kind: 'error', failure: { message: 'boom', code: 'server_error' } } };
   };
   await assert.rejects(() => collectStream(stream, {}), /boom/);
+});
+
+test('aux: draftSkillWithAux and summarizePitfallWithAux parse JSON and degrade cleanly', async () => {
+  const cfg = makeConfig({ auxModel: 'agnes/agnes-3.0-flash', auxEnabled: true });
+  const skillStream = async function* () {
+    yield {
+      type: 'text-delta',
+      text: '```json\n{"description":"Deploy HAP package","whenToUse":"When building HarmonyOS HAP","steps":["Check JAVA_HOME","Run hvigorw assembleHap","Verify output"]}\n```',
+    };
+    yield { type: 'usage', usage: { inputTokens: 20, outputTokens: 30 } };
+    yield { type: 'finish', reason: { kind: 'stop' } };
+  };
+  const draftRes = await draftSkillWithAux({ sample: 'build hap', count: 3, cfg, stream: skillStream });
+  assert.equal(draftRes.ok, true);
+  assert.equal(draftRes.mode, 'aux');
+  assert.equal(draftRes.draft.steps.length, 3);
+
+  const pitfallStream = async function* () {
+    yield { type: 'text-delta', text: '{"title":"Missing jbr/bin in PATH","body":"Ensure JAVA_HOME includes jbr/bin before running hvigorw."}' };
+    yield { type: 'finish', reason: { kind: 'stop' } };
+  };
+  const pitfallRes = await summarizePitfallWithAux({ sample: 'ENOENT java', count: 3, cfg, stream: pitfallStream });
+  assert.equal(pitfallRes.ok, true);
+  assert.equal(pitfallRes.pitfall.title, 'Missing jbr/bin in PATH');
+
+  const broken = async function* () {
+    yield { type: 'text-delta', text: 'not json at all' };
+    yield { type: 'finish', reason: { kind: 'stop' } };
+  };
+  const fallback = await draftSkillWithAux({ sample: 'build hap', cfg, stream: broken, sleepFn: async () => {} });
+  assert.equal(fallback.ok, false);
+  assert.equal(fallback.mode, 'deterministic');
 });

@@ -137,6 +137,12 @@ export function buildTools({ db, cfg, tokenizer, resolveProject, invalidateSkill
         'Search this project\'s durable memories with zero-token BM25 + bigram recall. Pass deep=true to let the auxiliary model re-rank a larger pool (degrades to the deterministic order when it is unavailable or rate limited).',
       parameters: jsonSchema({
         query: { type: 'string', description: 'What you are looking for.' },
+        kind: {
+          type: 'string',
+          enum: ['fact', 'preference', 'decision', 'pitfall', 'procedure', 'glossary', 'env'],
+          description: 'Optional memory category filter.',
+        },
+        includeArchived: { type: 'boolean', description: 'Include archived memories in search.' },
         limit: { type: 'integer', description: 'Max candidates (default 8, max 50).' },
         deep: { type: 'boolean', description: 'Re-rank a larger pool with the auxiliary model.' },
       }, ['query']),
@@ -146,7 +152,13 @@ export function buildTools({ db, cfg, tokenizer, resolveProject, invalidateSkill
         const limit = Math.max(1, Math.min(50, Number(args?.limit) || cfg.inject.maxItems));
         const deep = Boolean(args?.deep) && Boolean(aux?.available);
         const poolLimit = deep ? Math.min(cfg.auxModel.maxCandidates, Math.max(limit * 4, 24)) : limit;
-        const result = recall(db, tokenizer, cfg, { projectId: project.projectId, query: args?.query ?? '', limit: poolLimit });
+        const result = recall(db, tokenizer, cfg, {
+          projectId: project.projectId,
+          query: args?.query ?? '',
+          limit: poolLimit,
+          kind: args?.kind ?? null,
+          includeArchived: Boolean(args?.includeArchived),
+        });
         let candidates = result.candidates;
         let mode = 'rrf';
         let degraded = null;

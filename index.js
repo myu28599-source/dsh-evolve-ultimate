@@ -17,7 +17,7 @@ import { bumpSignal } from './src/signals.js';
 import { toCandidate, toDefinition, listSkills } from './src/skills.js';
 import { buildTools } from './src/tools.js';
 import { createRateLimiter } from './src/ratelimit.js';
-import { readCandidates } from './src/rerank.js';
+import { draftSkillWithAux, readCandidates, summarizePitfallWithAux } from './src/rerank.js';
 import { compressText } from './src/ledger.js';
 import { enqueue, runSchedulerCycle, schedulerStatus, setPaused, isPaused } from './src/scheduler.js';
 import { createHandlers, noteTurn, reflectSession } from './src/reflect.js';
@@ -141,7 +141,32 @@ export function createEngine(rawConfig = {}, options = {}) {
 
   const limiter = createRateLimiter({ rpm: cfg.auxModel.rpm, burst: cfg.auxModel.burst }, clock);
   const syncDir = cfg.sync.path || (cfg.sync.backend !== 'none' ? join(dataDir, 'sync') : '');
-  const handlers = createHandlers({ db, cfg, tokenizer, clock });
+
+  const recordAuxUsage = (purpose, result) => {
+    if (result?.usage) {
+      recordUsage(db, cfg, {
+        at: clock(),
+        channel: 'aux_call',
+        provider: cfg.auxModel.provider,
+        model: cfg.auxModel.model,
+        inputTokens: result.usage.inputTokens ?? null,
+        outputTokens: result.usage.outputTokens ?? null,
+        cacheRead: result.usage.cacheReadTokens ?? null,
+        purpose,
+        meta: { degraded: result.degraded, usedFallback: !result.ok },
+      });
+    }
+    if (result && !result.ok) {
+      recordUsage(db, cfg, {
+        at: clock(),
+        channel: 'aux_call',
+        provider: cfg.auxModel.provider,
+        model: cfg.auxModel.model,
+        purpose: `${purpose}-degraded`,
+        meta: { degraded: result.degraded, attempts: result.attempts },
+      });
+    }
+  };
 
   const auxRuntime = {
     available: Boolean(cfg.auxModel.enabled && options.stream),
@@ -154,32 +179,36 @@ export function createEngine(rawConfig = {}, options = {}) {
         stream: options.stream,
         limiter,
       });
-      if (result.usage) {
-        recordUsage(db, cfg, {
-          at: clock(),
-          channel: 'aux_call',
-          provider: cfg.auxModel.provider,
-          model: cfg.auxModel.model,
-          inputTokens: result.usage.inputTokens ?? null,
-          outputTokens: result.usage.outputTokens ?? null,
-          cacheRead: result.usage.cacheReadTokens ?? null,
-          purpose: 'recall-rank',
-          meta: { degraded: result.degraded, usedFallback: !result.ok },
-        });
-      }
-      if (!result.ok) {
-        recordUsage(db, cfg, {
-          at: clock(),
-          channel: 'aux_call',
-          provider: cfg.auxModel.provider,
-          model: cfg.auxModel.model,
-          purpose: 'recall-rank-degraded',
-          meta: { degraded: result.degraded, attempts: result.attempts },
-        });
-      }
+      recordAuxUsage('recall-rank', result);
+      return result;
+    },
+    async draftSkill({ sample, count }) {
+      if (!options.stream) return { ok: false, mode: 'deterministic', degraded: 'no-stream', draft: null };
+      const result = await draftSkillWithAux({
+        sample,
+        count,
+        cfg,
+        stream: options.stream,
+        limiter,
+      });
+      recordAuxUsage('reflect-skill', result);
+      return result;
+    },
+    async summarizePitfall({ sample, count }) {
+      if (!options.stream) return { ok: false, mode: 'deterministic', degraded: 'no-stream', pitfall: null };
+      const result = await summarizePitfallWithAux({
+        sample,
+        count,
+        cfg,
+        stream: options.stream,
+        limiter,
+      });
+      recordAuxUsage('reflect-pitfall', result);
       return result;
     },
   };
+
+  const handlers = createHandlers({ db, cfg, tokenizer, clock, aux: auxRuntime });
 
   const schedulerApi = {
     status: (opts = {}) => schedulerStatus(db, cfg, { now: opts.now ?? clock() }),

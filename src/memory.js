@@ -394,4 +394,11 @@ export function memoryStats(db, projectId = null) {
   };
 }
 
+export function pinMemory(db, id, pinned, { now = Date.now() } = {}) {
+  const row = getMemory(db, id);
+  if (!row) return null;
+  db.run('UPDATE memory SET pinned = ?, updated_at = ? WHERE id = ?', pinned ? 1 : 0, now, row.id);
+  return getMemory(db, row.id);
+}
+
 const clamp01 = (n) => Math.max(0, Math.min(1, Number(n) || 0));

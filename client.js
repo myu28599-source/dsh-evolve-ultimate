@@ -322,10 +322,11 @@ window.__ModuleLoader__.load({
               if (!alive.current) return;
               if (payload && payload.ok) {
                 if (payload.state) setState(payload.state);
-                else load();
+                else if (payload.memories === undefined && payload.skill === undefined) load();
               } else {
                 setError((payload && payload.error) || '操作失败');
               }
+              return payload;
             })
             .catch((err) => {
               if (alive.current) setError(String(err && err.message ? err.message : err));
@@ -469,34 +470,119 @@ window.__ModuleLoader__.load({
     function SkillsSection({ state, act, busy }) {
       const rows = state.skills || [];
       const nativeRows = state.nativeSkills || [];
+      const [expandedSkill, setExpandedSkill] = React.useState(null);
+      const [skillDetail, setSkillDetail] = React.useState(null);
+      const [targetVersion, setTargetVersion] = React.useState('');
+
+      const inspectSkill = (name, version) => {
+        if (expandedSkill === name && version == null) {
+          setExpandedSkill(null);
+          setSkillDetail(null);
+          return;
+        }
+        act({ action: 'get-skill', name, ...(version != null ? { version } : {}) }).then((res) => {
+          if (res && res.ok && res.skill) {
+            setExpandedSkill(name);
+            setSkillDetail(res.skill);
+            setTargetVersion(String(res.skill.viewedVersion ?? res.skill.version ?? ''));
+          }
+        });
+      };
+
       return h(
         'div',
         { style: CARD },
         h(SectionHead, { n: 3 }, `技能（${rows.length}）`),
         rows.length === 0
           ? h('span', { style: MUTED }, '还没有技能。重复做几次同类任务，或直接让 Agent 提交技能草案。')
-          : rows.map((row) =>
-              h(
+          : rows.map((row) => {
+              const isExpanded = expandedSkill === row.name && skillDetail;
+              const versions = Array.isArray(row.versions) && row.versions.length ? row.versions : [row.version];
+              return h(
                 'div',
-                { key: row.name, style: TABLE_ROW },
+                { key: row.name, style: { ...TABLE_ROW, flexDirection: 'column', alignItems: 'stretch' } },
                 h(
                   'div',
-                  { style: { minWidth: 0, display: 'flex', flexDirection: 'column', gap: 1 } },
+                  { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 } },
                   h(
                     'div',
-                    { style: ROW },
-                    h('span', { style: { color: T.text, fontSize: 12, fontWeight: 600 } }, row.name),
-                    h(Badge, null, `v${row.version}`),
-                    row.pinned ? h(Badge, { color: T.warn }, '已固定') : null,
+                    { style: { minWidth: 0, display: 'flex', flexDirection: 'column', gap: 1 } },
+                    h(
+                      'div',
+                      { style: ROW },
+                      h('span', { style: { color: T.text, fontSize: 12, fontWeight: 600 } }, row.name),
+                      h(Badge, null, `v${row.version}`),
+                      row.pinned ? h(Badge, { color: T.warn }, '已固定') : null,
+                    ),
+                    row.description ? h('span', { style: { color: T.muted, fontSize: 11, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, row.description) : null,
+                    h('span', { style: { color: T.muted, fontSize: 11 } }, `调用 ${fmtNum(row.calls)} 次 · 成功 ${fmtNum(row.successes)} · 失败 ${fmtNum(row.failures)} · ${fmtTime(row.updatedAt)}`),
                   ),
-                  row.description ? h('span', { style: { color: T.muted, fontSize: 11, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, row.description) : null,
-                  h('span', { style: { color: T.muted, fontSize: 11 } }, `调用 ${fmtNum(row.calls)} 次 · 成功 ${fmtNum(row.successes)} · 失败 ${fmtNum(row.failures)} · ${fmtTime(row.updatedAt)}`),
+                  h(
+                    'div',
+                    { style: { display: 'flex', gap: 6, flexShrink: 0, flexWrap: 'wrap' } },
+                    h('button', { type: 'button', style: BTN, disabled: busy, onClick: () => inspectSkill(row.name) }, isExpanded ? '收起' : '正文/版本'),
+                    h('button', { type: 'button', style: BTN, disabled: busy, onClick: () => act({ action: row.pinned ? 'unpin-skill' : 'pin-skill', name: row.name }) }, row.pinned ? '取消固定' : '固定'),
+                    row.version > 1
+                      ? h('button', { type: 'button', style: { ...BTN, borderColor: T.accent, color: T.accentSoft }, disabled: busy, onClick: () => act({ action: 'rollback-skill', name: row.name, version: row.version - 1 }) }, `回滚到 v${row.version - 1}`)
+                      : null,
+                  ),
                 ),
-                row.version > 1
-                  ? h('button', { type: 'button', style: { ...BTN, borderColor: T.accent, color: T.accentSoft }, disabled: busy, onClick: () => act({ action: 'rollback-skill', name: row.name, version: row.version - 1 }) }, `回滚到 v${row.version - 1}`)
+                isExpanded
+                  ? h(
+                      'div',
+                      { style: { marginTop: 8, padding: 10, borderRadius: 8, background: T.bg3, border: `1px solid ${T.borderSoft}`, display: 'flex', flexDirection: 'column', gap: 8 } },
+                      h(
+                        'div',
+                        { style: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' } },
+                        h('span', { style: { color: T.muted, fontSize: 11 } }, `查看版本 (当前 v${row.version}):`),
+                        h(
+                          'select',
+                          {
+                            value: targetVersion,
+                            onChange: (event) => {
+                              const v = Number(event.target.value);
+                              setTargetVersion(event.target.value);
+                              inspectSkill(row.name, v);
+                            },
+                            style: { ...INPUT, width: 100 },
+                          },
+                          ...versions.map((v) => h('option', { key: v, value: String(v) }, `v${v}`)),
+                        ),
+                        Number(targetVersion) !== row.version
+                          ? h(
+                              'button',
+                              {
+                                type: 'button',
+                                style: { ...BTN, borderColor: T.accent, color: T.accentSoft },
+                                disabled: busy,
+                                onClick: () => act({ action: 'rollback-skill', name: row.name, version: Number(targetVersion) }),
+                              },
+                              `切换到 v${targetVersion}`,
+                            )
+                          : null,
+                      ),
+                      h(
+                        'pre',
+                        {
+                          style: {
+                            margin: 0,
+                            padding: 8,
+                            borderRadius: 6,
+                            background: T.bg,
+                            color: T.textSoft,
+                            fontFamily: FONT_MONO,
+                            fontSize: 11,
+                            whiteSpace: 'pre-wrap',
+                            maxHeight: 240,
+                            overflowY: 'auto',
+                          },
+                        },
+                        skillDetail.content || '(空)',
+                      ),
+                    )
                   : null,
-              ),
-            ),
+              );
+            }),
         h('div', { style: { height: 1, background: T.borderSoft, margin: '12px 0' } }),
         h(
           'div',
@@ -539,14 +625,30 @@ window.__ModuleLoader__.load({
     }
 
     function MemoriesSection({ state, act, busy }) {
-      const rows = state.memories || [];
+      const [searchRows, setSearchRows] = React.useState(null);
+      const [query, setQuery] = React.useState('');
+      const [kindFilter, setKindFilter] = React.useState('');
+      const [statusFilter, setStatusFilter] = React.useState('active');
+      const [expandedId, setExpandedId] = React.useState(null);
       const [pendingDelete, setPendingDelete] = React.useState(null);
       const [confirmText, setConfirmText] = React.useState('');
+      const rows = searchRows !== null ? searchRows : (state.memories || []);
       const dangerBtn = { ...BTN, borderColor: T.errorBorder, color: T.error, background: T.errorBg };
       const clearDelete = () => {
         setPendingDelete(null);
         setConfirmText('');
       };
+      const runSearch = (nextQ = query, nextKind = kindFilter, nextStatus = statusFilter) => {
+        act({ action: 'search-memories', query: nextQ, kind: nextKind, status: nextStatus }).then((res) => {
+          if (res && res.ok && Array.isArray(res.memories)) setSearchRows(res.memories);
+        });
+      };
+      const refreshAfterMutation = (promise) =>
+        promise.then((res) => {
+          if (res && res.ok && searchRows !== null) runSearch();
+          return res;
+        });
+
       return h(
         'div',
         { style: CARD },
@@ -554,14 +656,76 @@ window.__ModuleLoader__.load({
           SectionHead,
           {
             n: 4,
-            tail: h('span', { style: { color: T.muted, fontSize: 11 } }, '按热度排序；归档可找回，永久删除不可回滚。'),
+            tail: h('span', { style: { color: T.muted, fontSize: 11 } }, '按热度排序；支持检索/固定/归档恢复，永久删除不可回滚。'),
           },
-          `记忆（${rows.length}）`,
+          `记忆（${rows.length}${searchRows !== null ? ' · 已筛选' : ''}）`,
+        ),
+        h(
+          'div',
+          { style: { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' } },
+          h('input', {
+            type: 'text',
+            value: query,
+            onChange: (event) => setQuery(event.target.value),
+            onKeyDown: (event) => {
+              if (event.key === 'Enter') runSearch();
+            },
+            placeholder: '搜索标题 / 正文 / 标签…',
+            style: { ...INPUT, flex: 1, minWidth: 160 },
+          }),
+          h(
+            'select',
+            {
+              value: kindFilter,
+              onChange: (event) => {
+                setKindFilter(event.target.value);
+                runSearch(query, event.target.value, statusFilter);
+              },
+              style: { ...INPUT, width: 110 },
+            },
+            h('option', { value: '' }, '全部类别'),
+            ...['fact', 'pitfall', 'decision', 'preference', 'procedure', 'glossary', 'env'].map((k) =>
+              h('option', { key: k, value: k }, k),
+            ),
+          ),
+          h(
+            'select',
+            {
+              value: statusFilter,
+              onChange: (event) => {
+                setStatusFilter(event.target.value);
+                runSearch(query, kindFilter, event.target.value);
+              },
+              style: { ...INPUT, width: 110 },
+            },
+            h('option', { value: 'active' }, '活跃/陈旧'),
+            h('option', { value: 'archived' }, '已归档'),
+            h('option', { value: 'all' }, '全部状态'),
+          ),
+          h('button', { type: 'button', style: BTN, disabled: busy, onClick: () => runSearch() }, '搜索'),
+          searchRows !== null
+            ? h(
+                'button',
+                {
+                  type: 'button',
+                  style: BTN,
+                  disabled: busy,
+                  onClick: () => {
+                    setQuery('');
+                    setKindFilter('');
+                    setStatusFilter('active');
+                    setSearchRows(null);
+                  },
+                },
+                '重置',
+              )
+            : null,
         ),
         rows.length === 0
-          ? h('span', { style: MUTED }, '还没有记忆。让 Agent 记录事实、决策或踩坑经验即可。')
+          ? h('span', { style: MUTED }, searchRows !== null ? '没有匹配的记忆。' : '还没有记忆。让 Agent 记录事实、决策或踩坑经验即可。')
           : rows.map((row) => {
               const confirming = pendingDelete === row.id;
+              const isExpanded = expandedId === row.id;
               return h(
                 'div',
                 { key: row.id, style: { ...TABLE_ROW, flexDirection: 'column', alignItems: 'stretch' } },
@@ -570,8 +734,12 @@ window.__ModuleLoader__.load({
                   { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 } },
                   h(
                     'div',
-                    { style: { minWidth: 0, display: 'flex', alignItems: 'center', gap: 8 } },
+                    {
+                      style: { minWidth: 0, display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', flex: 1 },
+                      onClick: () => setExpandedId(isExpanded ? null : row.id),
+                    },
                     h(Badge, null, row.kind),
+                    row.status === 'archived' ? h(Badge, { color: T.muted }, '已归档') : null,
                     h('span', { style: { color: T.text, fontSize: 12, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, row.title),
                     h('span', { style: { color: T.muted, fontSize: 11 } }, `命中 ${fmtNum(row.hits)} · ${fmtTime(row.updatedAt)}`),
                     row.pinned ? h(Badge, { color: T.warn }, '固定') : null,
@@ -579,7 +747,11 @@ window.__ModuleLoader__.load({
                   h(
                     'div',
                     { style: { display: 'flex', gap: 6, flexShrink: 0 } },
-                    h('button', { type: 'button', style: BTN, disabled: busy, onClick: () => act({ action: 'archive-memory', id: row.id }) }, '归档'),
+                    h('button', { type: 'button', style: BTN, disabled: busy, onClick: () => setExpandedId(isExpanded ? null : row.id) }, isExpanded ? '收起' : '详情'),
+                    h('button', { type: 'button', style: BTN, disabled: busy, onClick: () => refreshAfterMutation(act({ action: row.pinned ? 'unpin-memory' : 'pin-memory', id: row.id })) }, row.pinned ? '取消固定' : '固定'),
+                    row.status === 'archived'
+                      ? h('button', { type: 'button', style: { ...BTN, borderColor: T.ok, color: T.ok }, disabled: busy, onClick: () => refreshAfterMutation(act({ action: 'restore-memory', id: row.id })) }, '恢复')
+                      : h('button', { type: 'button', style: BTN, disabled: busy, onClick: () => refreshAfterMutation(act({ action: 'archive-memory', id: row.id })) }, '归档'),
                     h(
                       'button',
                       { type: 'button', style: dangerBtn, disabled: busy || confirming, onClick: () => { setPendingDelete(row.id); setConfirmText(''); } },
@@ -587,6 +759,20 @@ window.__ModuleLoader__.load({
                     ),
                   ),
                 ),
+                isExpanded
+                  ? h(
+                      'div',
+                      { style: { marginTop: 8, padding: 8, borderRadius: 8, background: T.bg3, border: `1px solid ${T.borderSoft}`, display: 'flex', flexDirection: 'column', gap: 4 } },
+                      h('div', { style: { color: T.textSoft, fontSize: 12, whiteSpace: 'pre-wrap' } }, row.body || '(无正文)'),
+                      h(
+                        'div',
+                        { style: { color: T.muted, fontSize: 11, display: 'flex', gap: 10, flexWrap: 'wrap' } },
+                        h('span', null, `ID: ${row.id}`),
+                        row.tags ? h('span', null, `标签: ${row.tags}`) : null,
+                        h('span', null, `置信度: ${Number(row.confidence ?? 0).toFixed(2)}`),
+                      ),
+                    )
+                  : null,
                 confirming
                   ? h(
                       'div',
@@ -656,7 +842,7 @@ window.__ModuleLoader__.load({
         h(
           SectionHead,
           {
-            n: 5,
+            n: 6,
             tail: h('span', { style: { color: T.muted, fontSize: 11 } }, '保存后写回 profile 的 cordis.patch.yml，插件会自动重启一次。'),
           },
           `设置（${SETTINGS_FIELDS.length} 项）`,
@@ -719,6 +905,87 @@ window.__ModuleLoader__.load({
       );
     }
 
+    function SyncAndAuditSection({ state, act, busy }) {
+      const sync = state.sync || {};
+      const conflicts = (sync.conflicts || []).filter((c) => c.status === 'open');
+      const auditRows = state.audit || [];
+      const [showAudit, setShowAudit] = React.useState(false);
+
+      return h(
+        'div',
+        { style: CARD },
+        h(
+          SectionHead,
+          {
+            n: 5,
+            tail: h(
+              'div',
+              { style: ROW },
+              h('button', { type: 'button', style: BTN, disabled: busy || !sync.enabled, onClick: () => act({ action: 'sync-push' }) }, '推送 (push)'),
+              h('button', { type: 'button', style: BTN, disabled: busy || !sync.enabled, onClick: () => act({ action: 'sync-pull' }) }, '拉取 (pull)'),
+              h('button', { type: 'button', style: BTN, disabled: busy || !sync.enabled, onClick: () => act({ action: 'sync-rollback' }) }, '同步回滚'),
+            ),
+          },
+          `同步与审计（冲突 ${conflicts.length} · 审计 ${fmtNum(state.counts?.audit_rows ?? auditRows.length)}）`,
+        ),
+        h(
+          'div',
+          { style: { color: T.muted, fontSize: 11 } },
+          sync.enabled
+            ? `后端 ${sync.backend} · 策略 ${sync.conflictPolicy} · 目录 ${sync.dir || '默认'} · 上次推送 ${fmtTime(sync.state?.last_push_at)} · 上次拉取 ${fmtTime(sync.state?.last_pull_at)}`
+            : '多设备同步未开启（可在下方设置里开启 sync.enabled 与 sync.backend）。',
+        ),
+        conflicts.length > 0
+          ? h(
+              'div',
+              { style: { display: 'flex', flexDirection: 'column', gap: 6, marginTop: 6 } },
+              ...conflicts.map((c) =>
+                h(
+                  'div',
+                  { key: c.id, style: { ...TABLE_ROW, borderColor: T.warnBorder } },
+                  h(
+                    'div',
+                    { style: { minWidth: 0, display: 'flex', flexDirection: 'column', gap: 2 } },
+                    h('span', { style: { color: T.warn, fontSize: 12, fontWeight: 600 } }, `冲突：${c.kind} · ${c.entity_id}`),
+                    h('span', { style: { color: T.muted, fontSize: 11 } }, `ID: ${c.id}`),
+                  ),
+                  h(
+                    'div',
+                    { style: { display: 'flex', gap: 6, flexShrink: 0 } },
+                    h('button', { type: 'button', style: BTN, disabled: busy, onClick: () => act({ action: 'resolve-conflict', id: c.id, choice: 'keep-local' }) }, '保留本地'),
+                    h('button', { type: 'button', style: BTN_PRIMARY, disabled: busy, onClick: () => act({ action: 'resolve-conflict', id: c.id, choice: 'keep-remote' }) }, '采用远端'),
+                  ),
+                ),
+              ),
+            )
+          : null,
+        h(
+          'div',
+          { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginTop: 6 } },
+          h('span', { style: { color: T.textSoft, fontSize: 12, fontWeight: 600 } }, `最近审计记录（${auditRows.length}）`),
+          h('button', { type: 'button', style: BTN, onClick: () => setShowAudit(!showAudit) }, showAudit ? '收起审计' : '展开审计'),
+        ),
+        showAudit
+          ? auditRows.length === 0
+            ? h('span', { style: MUTED }, '暂无审计记录。')
+            : h(
+                'div',
+                { style: { display: 'flex', flexDirection: 'column', gap: 4, maxHeight: 240, overflowY: 'auto' } },
+                ...auditRows.map((row) =>
+                  h(
+                    'div',
+                    { key: row.id, style: { display: 'flex', alignItems: 'center', gap: 8, fontSize: 11, padding: '4px 8px', borderRadius: 6, background: T.bg3 } },
+                    h('span', { style: { color: T.muted, fontFamily: FONT_MONO, flexShrink: 0 } }, fmtTime(row.at)),
+                    h(Badge, null, row.actor),
+                    h('span', { style: { color: T.textSoft, fontWeight: 600 } }, row.action),
+                    h('span', { style: { color: T.muted, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, `${row.targetKind}:${row.targetId}${row.note ? ` · ${row.note}` : ''}`),
+                  ),
+                ),
+              )
+          : null,
+      );
+    }
+
     function HelpSection() {
       const commands = [
         ['/evolve', '打印编号队列'],
@@ -726,8 +993,11 @@ window.__ModuleLoader__.load({
         ['/evolve reject 2', '拒绝 #2'],
         ['/evolve rollback 1', '撤销最近一次已应用的变更'],
         ['/evolve status', '健康快照'],
+        ['/evolve recall <词>', '0-token 检索当前项目记忆'],
+        ['/evolve audit [条数]', '查看最近审计记录'],
+        ['/evolve pin|unpin <id|技能>', '固定或取消固定记忆/技能'],
         ['/evolve scheduler [run|pause|resume]', '巡检控制'],
-        ['/evolve sync [push|pull|rollback]', '多设备同步'],
+        ['/evolve sync [push|pull|rollback|resolve]', '多设备同步'],
       ];
       const tools = [
         ['evolve_remember', '写一条项目记忆'],
@@ -743,7 +1013,7 @@ window.__ModuleLoader__.load({
       return h(
         'div',
         { style: CARD },
-        h(SectionHead, { n: 6, tail: h('span', { style: { color: T.muted, fontSize: 11 } }, '面板就是命令的图形版，想用键盘时：') }, '帮助'),
+        h(SectionHead, { n: 7, tail: h('span', { style: { color: T.muted, fontSize: 11 } }, '面板就是命令的图形版，想用键盘时：') }, '帮助'),
         h('div', { style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(300px, 1fr))', gap: 6 } },
           ...commands.map(([cmd, desc]) => h('div', { key: cmd, style: { fontSize: 12, color: T.textSoft } }, h('code', { style: CODE }, cmd), h('span', { style: MUTED }, ` — ${desc}`))),
         ),
@@ -800,6 +1070,7 @@ window.__ModuleLoader__.load({
         h(QueueSection, { state, act: panel.act, busy: panel.busy }),
         h(SkillsSection, { state, act: panel.act, busy: panel.busy }),
         h(MemoriesSection, { state, act: panel.act, busy: panel.busy }),
+        h(SyncAndAuditSection, { state, act: panel.act, busy: panel.busy }),
         h(SettingsSection, { state, save: panel.save, busy: panel.busy }),
         h(HelpSection, null),
       );

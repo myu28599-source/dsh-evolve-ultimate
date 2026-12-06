@@ -8,12 +8,12 @@
 
 ### Give your Agent a memory of the road it walked — and skills it grew itself
 
-![DSH](https://img.shields.io/badge/DSH-0.2.2--rc.5%20verified-4E9BF1) ![Tests](https://img.shields.io/badge/tests-182%20passing-brightgreen) ![Node](https://img.shields.io/badge/node-%3E%3D22.19-brightgreen) ![License](https://img.shields.io/badge/license-MIT-yellow.svg) ![Telemetry](https://img.shields.io/badge/telemetry-none-blue)
+![DSH](https://img.shields.io/badge/DSH-0.2.2--rc.5%20verified-4E9BF1) ![Tests](https://img.shields.io/badge/tests-187%20suite-brightgreen) ![Node](https://img.shields.io/badge/node-%3E%3D22.19-brightgreen) ![License](https://img.shields.io/badge/license-MIT-yellow.svg) ![Telemetry](https://img.shields.io/badge/telemetry-none-blue)
 
 **Persistent memory · self-deposited skills · tiered approval · full audit · instant rollback (v0.2.0)**
 
 > **Current version `0.2.0`** · verified on **DSH `0.2.2-rc.5`** (2026-11-27) · compatible with `>= 0.2.1-rc.2 < 0.3.0`.
-> **182 tests passing**: unit 148 / integration 27 / scenario 7.
+> **187-test suite**: unit 153 / integration 27 / scenario 7 (1 optional jieba test skipped when `@node-rs/jieba` is not installed).
 
 📖 **[Full design note](docs/ARCHITECTURE.md)** — data model, event hooks, configuration table, degradation matrix and implementation status.
 🧪 **[Efficacy test](docs/EFFICACY.md)** — real-engine test, no stubs: paraphrased queries 12/12 top-1, injection budget, auto-deposition/rollback end to end, production-DB evidence (sanitized).
@@ -53,7 +53,7 @@
 ```bash
 git clone https://github.com/myu28599-source/dsh-evolve-ultimate.git
 cd dsh-evolve-ultimate
-npm test        # 182 passing; npm install only needs optional @node-rs/jieba
+npm test        # 187-test suite; npm install only needs optional @node-rs/jieba
 ```
 
 > No model credentials and no network needed for these commands. Then in DSH: **Plugins → Add plugin → select the `dsh-evolve-ultimate` directory**, restart once. Defaults work; every key in `cordis.patch.yml` is optional.
@@ -83,18 +83,18 @@ npm test        # 182 passing; npm install only needs optional @node-rs/jieba
 - **🚦 Tiered gates** — control-plane references, prompt hijacking, credential leakage and inline remote execution are scanned before writes; high-risk changes always ask.
 - **⏰ Two safety nets** — session-end reflection plus a 45-minute scheduler with a persistent, idempotent, pausable queue.
 - **🖥️ One graphical panel** — Settings → Evolve handles queue, skills, memories and parameters; saving writes back to `cordis.patch.yml` and restarts once.
-- **📊 Reproducible** — 182 tests plus an end-to-end check against installed artifacts in a real Electron host (`spike/verify-installed-host.mjs`).
+- **📊 Reproducible** — 187-test suite plus an end-to-end check against installed artifacts in a real Electron host (`spike/verify-installed-host.mjs`).
 
 ## 🧰 Tool surface (13 `evolve_*` tools)
 
 | Capability | Host tools |
 |---|---|
-| Write · recall · list · forget | `evolve_remember`, `evolve_recall` (`deep=true` for optional rerank), `evolve_memory_list`, `evolve_forget` |
+| Write · recall · list · forget | `evolve_remember`, `evolve_recall` (`kind`, `includeArchived`, and `deep=true` for optional rerank), `evolve_memory_list`, `evolve_forget` |
 | Skills | `evolve_skill_save`, `evolve_skill_list`, `evolve_skill_read`, `evolve_skill_rollback` |
 | Proposals · review · status | `evolve_propose`, `evolve_review`, `evolve_status` |
 | Scheduler · sync | `evolve_scheduler`, `evolve_sync` |
 
-Keyboard users can type `/evolve` for the numbered queue, `/evolve 1` to approve, `/evolve reject 2` to reject, `/evolve rollback 1` to undo, `/evolve status` for a health snapshot, plus `scheduler` and `sync` subcommands.
+Keyboard users can type `/evolve` for the numbered queue, `/evolve 1` to approve, `/evolve reject 2` to reject, `/evolve rollback 1` to undo, `/evolve status` for a health snapshot, `/evolve recall <query>` for zero-token search, `/evolve audit [n]` for recent audit rows, `/evolve pin|unpin <id|skill>` to pin/unpin, plus `scheduler` and `sync [push|pull|rollback|resolve]` subcommands.
 
 ## 🖥️ Using the settings panel
 
@@ -108,10 +108,11 @@ Three entry points, one panel: **Settings → Evolve**, the bundle config area o
 |---|---|---|
 | ① Overview | Four counters, tokenizer badge, data dir, scheduler state | Pause / resume scheduling, run one scan now |
 | ② Approval queue | Numbered proposals with risk badges | Approve / reject; undo last applied change when empty |
-| ③ Skills | Evolve versions/counters, plus a read-only group of DSH-native skills | Roll back when `v>1`; re-import an updated SKILL.md as a new version |
-| ④ Memories | Heat-sorted rows with kind badges | Archive, or type `DELETE` for a permanent purge (irreversible) |
-| ⑤ Settings | 19 switches / numbers / selects | Save → write back to `cordis.patch.yml` → one plugin restart |
-| ⑥ Help | Slash commands and `evolve_*` tools | Copy into the composer to use the keyboard path |
+| ③ Skills | Evolve versions/counters, plus a read-only group of DSH-native skills | Inspect full markdown & version history, switch/roll back to any version, pin/unpin; re-import updated SKILL.md |
+| ④ Memories | Heat-sorted rows with search, kind & status filters (including archived) | Expand full body/tags, pin/unpin, archive/restore, or type `DELETE` for a permanent purge |
+| ⑤ Sync & Audit | Sync status, open conflicts, and recent 25 audit rows | Trigger `push` / `pull` / `sync-rollback`, resolve conflicts (`keep-local` / `keep-remote`), expand audit log |
+| ⑥ Settings | 19 switches / numbers / selects | Save → write back to `cordis.patch.yml` → one plugin restart |
+| ⑦ Help | Slash commands and `evolve_*` tools | Copy into the composer to use the keyboard path |
 
 **DSH-native skills are read-only**: the panel scans `%DSH_HOME%/skills`, the profile's `.dsh/skills` and `nativeSkills.paths`, parsing `SKILL.md` frontmatter for name/version/source path. No network, no git, no writes into DSH's skill store. After you update a SKILL.md, re-import it to create a new Evolve version you can diff and roll back.
 
@@ -121,12 +122,12 @@ The composer chips **only fill the draft box** — they never send or approve on
 
 ![Approval chips](docs/images/panel-dock.png)
 
-**Don't want that row?** Turn off 「会话审批按钮」 (`composer.dockEnabled`, on by default) in ⑤ Settings and save — the whole dock disappears. Approval still works through commands and the panel.
+**Don't want that row?** Turn off 「会话审批按钮」 (`composer.dockEnabled`, on by default) in ⑥ Settings and save — the whole dock disappears. Approval still works through commands and the panel.
 
 | Route | Purpose |
 |---|---|
-| `GET /_dsh/evolve-ultimate/state` | One full snapshot: memories, skills, queue, projects, tokenizer, data dir, ledger, scheduler, sync |
-| `POST /_dsh/evolve-ultimate/action` | Approve / reject / rollback / scheduler / archive |
+| `GET /_dsh/evolve-ultimate/state` | One full snapshot: memories, skills (with versions), queue, projects, tokenizer, data dir, ledger, scheduler, sync (with conflicts), recent audit |
+| `POST /_dsh/evolve-ultimate/action` | Approve / reject / rollback / scheduler / memory search, pin & restore / skill inspect & pin / sync & conflict resolution |
 | `POST /_dsh/evolve-ultimate/config` | Write one config row through the config editor via `cordis.patch.yml` |
 
 The panel, native dialog and slash commands all call the same Host decision functions.

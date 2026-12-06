@@ -71,3 +71,11 @@ test('command: status, scheduler and sync render without throwing on partial inp
   assert.match(sync, /sync: off/);
   assert.match(sync, /never synced/);
 });
+
+test('command: recall, audit and pin parse cleanly', () => {
+  assert.deepEqual(parseEvolveInput('recall 端口 8188'), { action: 'recall', arg: '端口 8188', sub: null });
+  assert.deepEqual(parseEvolveInput('audit 15'), { action: 'audit', arg: '15', sub: null });
+  assert.deepEqual(parseEvolveInput('pin mem_123'), { action: 'pin', arg: 'mem_123', sub: null });
+  assert.deepEqual(parseEvolveInput('unpin my-skill'), { action: 'unpin', arg: 'my-skill', sub: null });
+  assert.deepEqual(parseEvolveInput('sync resolve cfl_1 keep-local'), { action: 'sync', arg: 'cfl_1', sub: 'resolve' });
+});
