@@ -292,6 +292,59 @@ test('gate: the queue orders high risk first and reports risk buckets', () => {
   assert.equal(stats.pendingByRisk.low, 1);
 });
 
+test('gate: a duplicate memory write applies as a dedupe instead of failing', () => {
+  const { db, cfg, project, deps } = setup({ approval: { lowRiskAuto: true } });
+  const payload = { kind: 'fact', title: '构建脚本在 scripts 目录', body: 'pnpm build 调用 scripts/build.mjs' };
+  const first = createProposal(db, cfg, { kind: 'memory_write', projectId: project.id, payload }, deps);
+  assert.equal(first.proposal.status, 'applied');
+  assert.equal(first.applied.applied.created, true);
+
+  // Same content again: `remember()` reports `duplicate`. That must apply as a
+  // successful no-op against the existing row, not throw and strand the
+  // proposal in `approved` (which used to fail the whole reflection task).
+  const second = createProposal(db, cfg, { kind: 'memory_write', projectId: project.id, payload }, deps);
+  assert.equal(second.proposal.status, 'applied');
+  assert.equal(second.applied.applied.created, false);
+  assert.equal(second.applied.applied.deduped, 'duplicate');
+  assert.equal(second.applied.applied.memoryId, first.applied.applied.memoryId);
+  assert.equal(db.get('SELECT COUNT(*) AS n FROM memory').n, 1);
+  assert.equal(db.get("SELECT COUNT(*) AS n FROM proposal WHERE status = 'approved'").n, 0);
+});
+
+test('gate: a near-duplicate memory write applies as a dedupe and reports the similarity', () => {
+  const { db, cfg, project, deps } = setup({ approval: { lowRiskAuto: true } });
+  const base = { kind: 'fact', title: '构建脚本在 scripts 目录', body: 'pnpm build 调用 scripts/build.mjs' };
+  const first = createProposal(db, cfg, { kind: 'memory_write', projectId: project.id, payload: base }, deps);
+  // One character shorter: similarity lands above memory.mergeSimilarity.
+  const near = createProposal(
+    db,
+    cfg,
+    { kind: 'memory_write', projectId: project.id, payload: { ...base, title: '构建脚本在 scripts 目' } },
+    deps,
+  );
+  assert.equal(near.proposal.status, 'applied');
+  assert.equal(near.applied.applied.created, false);
+  assert.equal(near.applied.applied.deduped, 'near-duplicate');
+  assert.ok(near.applied.applied.similarity >= cfg.memory.mergeSimilarity);
+  assert.equal(near.applied.applied.memoryId, first.applied.applied.memoryId);
+  assert.equal(db.get('SELECT COUNT(*) AS n FROM memory').n, 1);
+});
+
+test('gate: rolling back a deduped write leaves the original memory alive', () => {
+  const { db, cfg, project, deps } = setup({ approval: { lowRiskAuto: true } });
+  const payload = { kind: 'fact', title: '端口约定', body: 'ComfyUI 用 8188' };
+  const first = createProposal(db, cfg, { kind: 'memory_write', projectId: project.id, payload }, deps);
+  const memoryId = first.applied.applied.memoryId;
+  const second = createProposal(db, cfg, { kind: 'memory_write', projectId: project.id, payload }, deps);
+  assert.equal(second.applied.applied.created, false);
+
+  // Undoing the deduped proposal must not tombstone a row it never created.
+  const rolled = rollbackProposal(db, cfg, second.proposal.id, { actor: 'user', now: 9, tokenizer: deps.tokenizer });
+  assert.deepEqual(rolled.report.reverted, []);
+  assert.deepEqual(rolled.report.skipped, [`memory:${memoryId}:not-created-here`]);
+  assert.equal(getMemory(db, memoryId).status, 'active');
+});
+
 test('ledger: usage rows keep input, output and cache counters', () => {
   const { db, cfg } = setup();
   recordUsage(db, cfg, {

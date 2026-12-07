@@ -287,11 +287,18 @@ export function applyProposal(db, cfg, id, deps = {}) {
           confidence: payload.confidence ?? proposal.confidence,
           now,
         });
-        if (written.action !== 'created') {
-          throw new Error(`evolve: memory not created (${written.action})`);
-        }
+        // `remember()` reports `duplicate` / `near-duplicate` when the store
+        // already holds this fact. That is a successful no-op, not a refusal:
+        // the write goal ("this memory exists") is already satisfied, so the
+        // proposal applies against the existing row. Throwing here used to
+        // leave the proposal stuck in `approved` (its INSERT is committed
+        // before the transaction) and fail the whole reflection task.
         result.memoryId = written.memory.id;
-        result.created = true;
+        result.created = written.action === 'created';
+        if (written.action !== 'created') {
+          result.deduped = written.action;
+          if (written.similarity != null) result.similarity = Number(written.similarity.toFixed(3));
+        }
         break;
       }
       case 'memory_review': {
@@ -542,13 +549,18 @@ export function rollbackProposal(db, cfg, id, { actor = 'user', now = Date.now()
     throw new Error('evolve: this proposal deleted data permanently and cannot be rolled back');
   }
 
-  const report = { kind: proposal.kind, reverted: [] };
+  const report = { kind: proposal.kind, reverted: [], skipped: [] };
   db.tx(() => {
     switch (proposal.kind) {
       case 'memory_write': {
-        if (applied.memoryId) {
+        // Only undo a row this proposal actually created. A deduped apply only
+        // bumped an existing memory's confidence/heat, and tombstoning that
+        // would delete the user's own memory.
+        if (applied.memoryId && applied.created === true) {
           setMemoryStatus(db, tokenizer, applied.memoryId, 'tombstone', { reason: `rollback:${id}`, now });
           report.reverted.push(`memory:${applied.memoryId}:tombstone`);
+        } else if (applied.memoryId) {
+          report.skipped.push(`memory:${applied.memoryId}:not-created-here`);
         }
         break;
       }

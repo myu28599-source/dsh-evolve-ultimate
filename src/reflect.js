@@ -51,13 +51,42 @@ function hasOpenProposal(db, kind, needle) {
   return Boolean(
     db.get(
       `SELECT id FROM proposal
-        WHERE kind = ? AND status IN ('pending','approved','applied') AND payload_json LIKE ?
+        WHERE kind = ? AND status IN ('pending','approved','applied') AND payload_json LIKE ? ESCAPE '\\'
         LIMIT 1`,
       kind,
-      `%${needle}%`,
+      `%${escapeLike(needle)}%`,
     ),
   );
 }
+
+/**
+ * Escape the LIKE metacharacters in a literal needle. Error samples carry `_`
+ * (`FS_EDIT_NOT_FOUND`), which would otherwise match any character and make
+ * the dedupe check fire for an unrelated row.
+ */
+function escapeLike(value) {
+  return String(value).replace(/[\\%_]/g, (ch) => `\\${ch}`);
+}
+
+/** Whether this project already holds a live memory with exactly this title. */
+function hasMemoryTitled(db, projectId, title) {
+  return Boolean(
+    db.get(
+      `SELECT id FROM memory
+        WHERE project_id = ? AND title = ? AND status <> 'tombstone'
+        LIMIT 1`,
+      projectId,
+      title,
+    ),
+  );
+}
+
+/**
+ * Marker written to `demand_signal.consumed_by` when a signal was folded into
+ * an existing proposal instead of producing a new one. Any non-null value
+ * retires the signal from `hotSignals`; this one says why.
+ */
+const DEDUPE_CONSUMED_BY = 'dedupe:existing-proposal';
 
 const shortHash = (value) => fingerprint(value).slice(0, 6);
 
@@ -144,6 +173,22 @@ export function reflectSession({ db, cfg, tokenizer, now = Date.now() }, { sessi
     const sample = String(signal.sample ?? signal.norm_key);
     if (!projectId) break;
     const auxPitfall = overrides?.pitfalls?.get(signal.norm_key) ?? null;
+    // The title carries the whole failing pair. Splitting on ':' used to reduce
+    // every tool's failure to the bare `重复错误：tool`, so distinct errors
+    // piled into one indistinguishable proposal (and into one memory).
+    const title = auxPitfall?.title || `重复错误：${sample.slice(0, 48)}`;
+    // One memory per distinct failure: an open or applied proposal for this
+    // exact title already carries it, and re-proposing only churns the queue.
+    if (hasOpenProposal(db, 'memory_write', title)) {
+      if (signal.id) consumeSignal(db, signal.id, DEDUPE_CONSUMED_BY);
+      continue;
+    }
+    // The memory may already be here from an earlier round. Writing it again
+    // would only produce a dedupe no-op, so retire the signal instead.
+    if (hasMemoryTitled(db, projectId, title)) {
+      if (signal.id) consumeSignal(db, signal.id, DEDUPE_CONSUMED_BY);
+      continue;
+    }
     const created = createProposal(
       db,
       cfg,
@@ -156,7 +201,7 @@ export function reflectSession({ db, cfg, tokenizer, now = Date.now() }, { sessi
         evidence: [{ quote: sample, count: Number(signal.count) }],
         payload: {
           kind: 'pitfall',
-          title: auxPitfall?.title || `重复错误：${sample.split(':')[0].slice(0, 60)}`,
+          title,
           body:
             auxPitfall?.body ||
             `同一工具/错误组合在本项目出现 ${signal.count} 次：${sample}。失败两次就停下来复盘前置条件，不要继续重试同一路径。`,

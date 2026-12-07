@@ -256,6 +256,75 @@ test('reflect: turns accumulate and back a pending reflection', () => {
   assert.equal(log.reflected_turns, 0);
 });
 
+test('reflect: distinct failures keep distinct titles and are not re-proposed', () => {
+  const { db, cfg, tokenizer, project } = setup({ approval: { lowRiskAuto: true } });
+  noteTurn(db, { sessionId: 's1', projectId: project.id, turns: 4, now: 10 });
+  // Two different errors from the same tool. The old title trimmed at the ':',
+  // collapsing both into `重复错误：tool` and losing the distinction.
+  for (let i = 0; i < 3; i += 1) {
+    bumpSignal(db, cfg, { projectId: project.id, sessionId: 's1', kind: 'error', key: 'e-fsedit', sample: 'tool: FS_EDIT_NOT_FOUND', at: 10 + i });
+    bumpSignal(db, cfg, { projectId: project.id, sessionId: 's1', kind: 'error', key: 'e-invalid', sample: 'tool: INVALID_ARGS', at: 10 + i });
+  }
+  const outcome = reflectSession({ db, cfg, tokenizer, now: 20 }, { sessionId: 's1' });
+  assert.equal(outcome.proposals.length, 2);
+  const titles = db.all("SELECT title FROM memory WHERE kind = 'pitfall'").map((row) => row.title);
+  assert.equal(titles.length, 2);
+  assert.ok(titles.some((t) => t.includes('FS_EDIT_NOT_FOUND')));
+  assert.ok(titles.some((t) => t.includes('INVALID_ARGS')));
+  // Rows keep a count so a second reflection can be raised for the same pair
+  // without duplicating the memory: the dedupe gate must catch it.
+  noteTurn(db, { sessionId: 's1', projectId: project.id, turns: 1, now: 25 });
+  for (let i = 0; i < 3; i += 1) {
+    bumpSignal(db, cfg, { projectId: project.id, sessionId: 's1', kind: 'error', key: 'e-fsedit', sample: 'tool: FS_EDIT_NOT_FOUND', at: 26 + i });
+  }
+  const second = reflectSession({ db, cfg, tokenizer, now: 30 }, { sessionId: 's1' });
+  assert.equal(second.proposals.length, 0);
+  assert.equal(db.get('SELECT COUNT(*) AS n FROM memory').n, 2);
+  assert.equal(db.get("SELECT COUNT(*) AS n FROM proposal WHERE kind = 'memory_write'").n, 2);
+  // The signal is retired, not left for the next patrol to re-propose.
+  assert.equal(hotSignals(db, { projectId: project.id, kind: 'error', minCount: 3 }).length, 0);
+});
+
+test('reflect: a memory that already exists retires the signal without a proposal', () => {
+  const { db, cfg, tokenizer, project } = setup({ approval: { lowRiskAuto: true } });
+  // Seed the exact pitfall the reflection would write, as an earlier round did.
+  const seeded = remember(db, tokenizer, cfg, {
+    projectId: project.id,
+    kind: 'pitfall',
+    title: '重复错误：tool: FS_EDIT_NOT_FOUND',
+    body: 'earlier round',
+    now: 5,
+  });
+  assert.equal(seeded.action, 'created');
+  noteTurn(db, { sessionId: 's1', projectId: project.id, turns: 4, now: 10 });
+  for (let i = 0; i < 3; i += 1) {
+    bumpSignal(db, cfg, { projectId: project.id, sessionId: 's1', kind: 'error', key: 'e-fsedit', sample: 'tool: FS_EDIT_NOT_FOUND', at: 10 + i });
+  }
+  const outcome = reflectSession({ db, cfg, tokenizer, now: 20 }, { sessionId: 's1' });
+  assert.equal(outcome.proposals.length, 0);
+  assert.equal(db.get("SELECT COUNT(*) AS n FROM proposal WHERE kind = 'memory_write'").n, 0);
+  assert.equal(db.get('SELECT COUNT(*) AS n FROM memory').n, 1);
+  assert.equal(hotSignals(db, { projectId: project.id, kind: 'error', minCount: 3 }).length, 0);
+});
+
+test('reflect: the dedupe gate treats LIKE metacharacters in an error code literally', () => {
+  const { db, cfg, tokenizer, project } = setup({ approval: { lowRiskAuto: true } });
+  noteTurn(db, { sessionId: 's1', projectId: project.id, turns: 4, now: 10 });
+  // `FS_EDIT_NOT_FOUND` contains `_`, a single-character LIKE wildcard. Escaped
+  // correctly, it must not match an unrelated `FSXEDIT...` row fabricated here.
+  for (let i = 0; i < 3; i += 1) {
+    bumpSignal(db, cfg, { projectId: project.id, sessionId: 's1', kind: 'error', key: 'e-fsx', sample: 'tool: FSXEDITXNOTXFOUND', at: 10 + i });
+  }
+  reflectSession({ db, cfg, tokenizer, now: 20 }, { sessionId: 's1' });
+  noteTurn(db, { sessionId: 's1', projectId: project.id, turns: 1, now: 25 });
+  for (let i = 0; i < 3; i += 1) {
+    bumpSignal(db, cfg, { projectId: project.id, sessionId: 's1', kind: 'error', key: 'e-fsedit', sample: 'tool: FS_EDIT_NOT_FOUND', at: 26 + i });
+  }
+  const second = reflectSession({ db, cfg, tokenizer, now: 30 }, { sessionId: 's1' });
+  assert.equal(second.proposals.length, 1);
+  assert.equal(db.get("SELECT COUNT(*) AS n FROM proposal WHERE kind = 'memory_write'").n, 2);
+});
+
 test('reflect: repeated errors become one audited pitfall proposal', () => {
   const { db, cfg, tokenizer, project } = setup({ approval: { lowRiskAuto: true } });
   noteTurn(db, { sessionId: 's1', projectId: project.id, turns: 4, now: 10 });

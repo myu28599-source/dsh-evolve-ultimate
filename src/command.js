@@ -144,7 +144,10 @@ export function createEvolveCommand({ db, cfg, tokenizer, clock = () => Date.now
             const proposal = resolveApplied(arg);
             if (!proposal) return { kind: 'error', text: `找不到已应用的提案 ${arg ?? ''}`.trim() };
             const result = rollbackProposal(db, cfg, proposal.id, { actor: 'user', now, tokenizer, dataDir: engine?.dataDir ?? null });
-            return { kind: 'success', text: `已回滚 ${proposal.kind} (${proposal.id}) · ${result.report.reverted.join(', ')}` };
+            // A deduped write rolled back leaves the shared memory in place, so
+            // `reverted` can legitimately be empty.
+            const reverted = result.report.reverted.length > 0 ? result.report.reverted.join(', ') : '无（该提案未新建数据）';
+            return { kind: 'success', text: `已回滚 ${proposal.kind} (${proposal.id}) · ${reverted}` };
           }
           case 'status':
             return { kind: 'success', text: formatStatus(engine.status()) };
