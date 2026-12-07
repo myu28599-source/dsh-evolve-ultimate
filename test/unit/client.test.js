@@ -148,3 +148,78 @@ test('client: the settings panel renders an offline notice before the first snap
   const text = JSON.stringify(tree);
   assert.match(text, /Evolve/);
 });
+
+test('client: full panel renders audit log, expanded skill, expanded memory and conflicts without crashing', () => {
+  const { registrations } = mount();
+  const Panel = find(registrations, 'settings.section').component;
+  const originalUseState = React.useState;
+  const originalUseEffect = React.useEffect;
+
+  const snapshot = {
+    ok: true,
+    plugin: { name: 'dsh-evolve-ultimate', version: '0.2.0' },
+    dataDir: '/tmp/evolve',
+    tokenizer: { kind: 'bigram', reason: 'test' },
+    counts: { memories: 1, memories_active: 1, skills: 1, skills_active: 1, pending: 0, audit_rows: 2, projects: 1, applied: 1, openConflicts: 1 },
+    ledger: { inputTokens: 100, outputTokens: 50, cacheReadTokens: 20, savedChars: 300 },
+    scheduler: { enabled: true, paused: false, intervalMinutes: 45, idleOnly: true, nightWindow: [2, 6], inHeavyWindow: false, lastRun: Date.now(), nextRun: Date.now() + 60_000, tasksByStatus: { done: 1 }, lastRuns: [] },
+    sync: {
+      enabled: true,
+      backend: 'dir',
+      conflictPolicy: 'version-first',
+      dir: '/tmp/sync',
+      state: { last_push_at: Date.now(), last_pull_at: Date.now() },
+      conflicts: [{ id: 'cfl_1', kind: 'memory', entity_id: 'mem_1', status: 'open' }],
+    },
+    proposals: [],
+    skills: [{ name: 'demo-skill', description: 'Demo skill', version: 2, versions: [1, 2], pinned: true, calls: 3, successes: 2, failures: 1, status: 'active', updatedAt: Date.now() }],
+    nativeSkills: [],
+    memories: [{ id: 'mem_1', kind: 'pitfall', title: '端口冲突', body: '8188 被占用', tags: 'port', status: 'active', confidence: 0.9, hits: 2, pinned: true, updatedAt: Date.now() }],
+    audit: [
+      { id: 'aud_1', at: Date.now(), actor: 'user', action: 'memory.pinned', targetKind: 'memory', targetId: 'mem_1', decision: 'applied', note: 'settings page' },
+      { id: 'aud_2', at: null, actor: null, action: null, targetKind: null, targetId: null, decision: 'applied', note: null },
+    ],
+    config: { 'recall.enabled': true, 'approval.mode': 'tiered' },
+  };
+
+  // Recursive render helper that invokes function components and overrides specific useState hooks
+  // to force expanded states (expanded skill, expanded memory, expanded audit log).
+  function renderNode(node) {
+    if (!node || typeof node !== 'object') return node;
+    if (Array.isArray(node)) return node.map(renderNode);
+    if (typeof node.type === 'function') {
+      const fnName = node.type.name;
+      let hookIdx = 0;
+      React.useState = (initial) => {
+        const idx = hookIdx++;
+        if (fnName === 'usePanel' || fnName === 'EvolveSettings') {
+          if (idx === 0) return [snapshot, () => {}];
+        } else if (fnName === 'SkillsSection') {
+          if (idx === 0) return ['demo-skill', () => {}];
+          if (idx === 1) return [{ name: 'demo-skill', version: 2, viewedVersion: 1, content: '# Demo v1' }, () => {}];
+          if (idx === 2) return ['1', () => {}];
+        } else if (fnName === 'MemoriesSection') {
+          if (idx === 4) return ['mem_1', () => {}];
+        } else if (fnName === 'SyncAndAuditSection') {
+          if (idx === 0) return [true, () => {}];
+        }
+        return [initial, () => {}];
+      };
+      return renderNode(node.type(node.props));
+    }
+    return { ...node, children: (node.children || []).map(renderNode) };
+  }
+
+  React.useEffect = () => {};
+  try {
+    const rendered = renderNode({ type: Panel, props: {}, children: [] });
+    const text = JSON.stringify(rendered);
+    assert.match(text, /memory\.pinned/);
+    assert.match(text, /# Demo v1/);
+    assert.match(text, /8188 被占用/);
+    assert.match(text, /保留本地/);
+  } finally {
+    React.useState = originalUseState;
+    React.useEffect = originalUseEffect;
+  }
+});

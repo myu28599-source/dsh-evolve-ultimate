@@ -728,3 +728,37 @@ test('plugin: sync status reports disabled by default and push is a no-op', asyn
     await app.close();
   }
 });
+
+test('plugin: reading a skill in a session records skill call outcome at turn end', async () => {
+  const app = boot({ approval: { mode: 'none' } });
+  try {
+    await app.sessionStart('s1');
+    await app.tool('evolve_skill_save').execute({ name: 'deploy-check', description: 'Check deploy', content: '# Check\n1. Check' }, app.exec('s1'));
+    const run = (raw) =>
+      app.commands.get('evolve').handler({
+        commandId: 'cmd_skill',
+        agent: { id: 's1' },
+        rawInput: raw,
+        attachments: [],
+        signal: new AbortController().signal,
+      });
+    await run('1');
+    const readRes = await app.tool('evolve_skill_read').execute({ name: 'deploy-check' }, app.exec('s1'));
+    assert.equal(readRes.ok, true);
+    await app.ctx.emit('session/event', { id: 's1' }, { type: 'turn/end', data: { turn: 1 } });
+    const row = app.engine.db.get('SELECT calls, successes, failures FROM skill WHERE name = ?', 'deploy-check');
+    assert.equal(row.calls, 1);
+    assert.equal(row.successes, 1);
+    assert.equal(row.failures, 0);
+
+    await app.tool('evolve_skill_read').execute({ name: 'deploy-check' }, app.exec('s1'));
+    await app.ctx.emit('session/event', { id: 's1' }, { type: 'tool/result', data: { name: 'bash', error: { code: 'EFAIL' } } });
+    await app.ctx.emit('session/event', { id: 's1' }, { type: 'turn/end', data: { turn: 2 } });
+    const afterFail = app.engine.db.get('SELECT calls, successes, failures FROM skill WHERE name = ?', 'deploy-check');
+    assert.equal(afterFail.calls, 2);
+    assert.equal(afterFail.successes, 1);
+    assert.equal(afterFail.failures, 1);
+  } finally {
+    await app.close();
+  }
+});

@@ -14,13 +14,13 @@ import { ensureProject } from './src/memory.js';
 import { buildInjection, SECTION_NAME, SECTION_ORDER } from './src/inject.js';
 import { recordToolOutput, recordUsage } from './src/ledger.js';
 import { bumpSignal } from './src/signals.js';
-import { toCandidate, toDefinition, listSkills } from './src/skills.js';
+import { toCandidate, toDefinition, listSkills, recordSkillCall } from './src/skills.js';
 import { buildTools } from './src/tools.js';
 import { createRateLimiter } from './src/ratelimit.js';
 import { draftSkillWithAux, readCandidates, summarizePitfallWithAux } from './src/rerank.js';
 import { compressText } from './src/ledger.js';
 import { enqueue, runSchedulerCycle, schedulerStatus, setPaused, isPaused } from './src/scheduler.js';
-import { createHandlers, noteTurn, reflectSession } from './src/reflect.js';
+import { createHandlers, noteTurn, reflectSession, reflectSessionWithAux } from './src/reflect.js';
 import { createEvolveCommand } from './src/command.js';
 import { audit } from './src/proposal.js';
 import { installPanelRoutes } from './src/panel.js';
@@ -103,6 +103,7 @@ export function createEngine(rawConfig = {}, options = {}) {
     projects: new Map(),
     queries: new Map(),
     cache: new Map(),
+    sessionSkills: new Map(),
   };
 
   const bumpWrite = () => {
@@ -240,6 +241,40 @@ export function createEngine(rawConfig = {}, options = {}) {
     return outcome;
   };
 
+  const reflectNowAsync = async (sessionId, opts = {}) => {
+    const outcome = auxRuntime.available
+      ? await reflectSessionWithAux({ db, cfg, tokenizer, aux: auxRuntime, now: clock() }, {
+          sessionId,
+          turns: opts.turns,
+          invalidate: options.invalidateSkills,
+        })
+      : reflectSession({ db, cfg, tokenizer, now: clock() }, {
+          sessionId,
+          turns: opts.turns,
+          invalidate: options.invalidateSkills,
+        });
+    if (!outcome.skipped) bumpWrite();
+    return outcome;
+  };
+
+  const noteSkillUsed = (sessionId, skillName) => {
+    if (!sessionId || !skillName) return;
+    const entry = state.sessionSkills.get(sessionId) ?? { skills: new Set(), hadError: false };
+    entry.skills.add(skillName);
+    state.sessionSkills.set(sessionId, entry);
+  };
+
+  const flushSessionSkills = (sessionId) => {
+    const entry = state.sessionSkills.get(sessionId);
+    if (!entry || entry.skills.size === 0) return;
+    state.sessionSkills.delete(sessionId);
+    const outcome = entry.hadError ? 'failure' : 'success';
+    const now = clock();
+    for (const skillName of entry.skills) {
+      recordSkillCall(db, skillName, outcome, { sessionId, now });
+    }
+  };
+
   const toolset = buildTools({
     db,
     cfg,
@@ -251,6 +286,7 @@ export function createEngine(rawConfig = {}, options = {}) {
     aux: auxRuntime,
     approval: options.approval ?? null,
     scheduler: schedulerApi,
+    noteSkillUsed,
     invalidateSkills: () => {
       bumpWrite();
       try {
@@ -291,6 +327,7 @@ export function createEngine(rawConfig = {}, options = {}) {
         kind: 'demand',
         key: fingerprint(value),
         sample: value,
+        tokenizer,
         at: clock(),
       });
     }
@@ -298,6 +335,8 @@ export function createEngine(rawConfig = {}, options = {}) {
 
   function noteToolResult(sessionId, { name, error }) {
     if (!error) return;
+    const activeSkills = state.sessionSkills.get(sessionId);
+    if (activeSkills) activeSkills.hadError = true;
     const project = state.projects.get(sessionId);
     bumpSignal(db, cfg, {
       projectId: project?.projectId ?? null,
@@ -343,6 +382,9 @@ export function createEngine(rawConfig = {}, options = {}) {
       const row = db.get('SELECT * FROM skill WHERE name = ?', candidate?.name);
       if (!row) return undefined;
       if (row.status === 'tombstone') return undefined;
+      const sessionId = candidate?.sessionId ?? candidate?.agentId ?? null;
+      if (sessionId) noteSkillUsed(sessionId, row.name);
+      else recordSkillCall(db, row.name, 'success', { note: 'catalog:get', now: clock() });
       return toDefinition(db, row, cfg.skills.providerName);
     },
   };
@@ -396,6 +438,9 @@ export function createEngine(rawConfig = {}, options = {}) {
     aux: auxRuntime,
     handlers,
     reflectNow,
+    reflectNowAsync,
+    noteSkillUsed,
+    flushSessionSkills,
     // Shared invalidation for surfaces outside the tool closures (the settings
     // page applies proposals directly and must refresh the same caches).
     invalidate() {
@@ -422,7 +467,10 @@ export function createEngine(rawConfig = {}, options = {}) {
         clock(),
       );
     },
-    noteTurn: (sessionId, projectId, turns = 1) => noteTurn(db, { sessionId, projectId, turns, now: clock() }),
+    noteTurn: (sessionId, projectId, turns = 1) => {
+      flushSessionSkills(sessionId);
+      return noteTurn(db, { sessionId, projectId, turns, now: clock() });
+    },
     sessionState,
     async init() {
       await tokenizer.init();
@@ -591,9 +639,6 @@ export function apply(ctx, config = {}) {
         }
         agentSections.delete(id);
       }
-      engine.state.projects.delete(id);
-      engine.state.queries.delete(id);
-      engine.state.cache.delete(id);
     });
     registered.systemPrompt = true;
   };
@@ -632,7 +677,28 @@ export function apply(ctx, config = {}) {
     const id = payload?.agent?.id;
     if (!id) return;
     runningAgents.delete(id);
-    if (!engine.cfg.reflect.enabled || !engine.cfg.reflect.onSessionEnd) return;
+    engine.flushSessionSkills(id);
+    const cleanup = () => {
+      engine.state.projects.delete(id);
+      engine.state.queries.delete(id);
+      engine.state.cache.delete(id);
+    };
+    if (!engine.cfg.reflect.enabled || !engine.cfg.reflect.onSessionEnd) {
+      cleanup();
+      return;
+    }
+    if (engine.aux?.available) {
+      void engine
+        .reflectNowAsync(id)
+        .then((outcome) => {
+          if (!outcome.skipped && outcome.proposals?.length) {
+            log('info', `session ${id}: ${outcome.proposals.length} reflection proposal(s)`);
+          }
+        })
+        .catch((error) => log('warn', 'session reflection failed', error))
+        .finally(cleanup);
+      return;
+    }
     try {
       const outcome = engine.reflectNow(id);
       if (!outcome.skipped && outcome.proposals?.length) {
@@ -640,6 +706,8 @@ export function apply(ctx, config = {}) {
       }
     } catch (error) {
       log('warn', 'session reflection failed', error);
+    } finally {
+      cleanup();
     }
   });
 

@@ -120,8 +120,8 @@ export function remember(db, tokenizer, cfg, input) {
         AND m.status IN ('active','stale')
       GROUP BY m.id
       ORDER BY overlap DESC
-      LIMIT 5`,
-    JSON.stringify(tokenizer.grams(title)),
+      LIMIT 8`,
+    JSON.stringify(tokenizer.grams(title).slice(0, 64)),
     projectId,
   );
   for (const row of candidateRows) {

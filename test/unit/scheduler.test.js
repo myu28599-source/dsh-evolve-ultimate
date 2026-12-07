@@ -364,3 +364,25 @@ test('reflect: reflectSessionWithAux uses aux synthesis and falls back when degr
   assert.match(skillProp.payload_json, /检查 JAVA_HOME/);
   assert.match(pitfallProp.payload_json, /重复错误/);
 });
+
+test('signals: fuzzy demand clustering accumulates paraphrased repeated requests', () => {
+  const { db, tokenizer, cfg, project } = setup();
+  const first = bumpSignal(db, cfg, { projectId: project.id, kind: 'demand', key: 'k1', sample: '帮我打包发布 HAP 测试包', tokenizer, at: 10 });
+  const second = bumpSignal(db, cfg, { projectId: project.id, kind: 'demand', key: 'k2', sample: '再帮我打包发布 HAP 测试包', tokenizer, at: 20 });
+  const third = bumpSignal(db, cfg, { projectId: project.id, kind: 'demand', key: 'k3', sample: '打包发布 HAP 测试包到真机', tokenizer, at: 30 });
+  assert.equal(first.count, 1);
+  assert.equal(second.count, 2);
+  assert.equal(third.count, 3);
+  const hot = hotSignals(db, { projectId: project.id, kind: 'demand', minCount: 3 });
+  assert.equal(hot.length, 1);
+});
+
+test('reflect: proposeMerges links numeric contradictions via markConflict', () => {
+  const { db, cfg, tokenizer, project } = setup();
+  const a = remember(db, tokenizer, cfg, { projectId: project.id, kind: 'env', title: '出图服务监听端口配置', body: '默认端口 8188 启动', now: 1 });
+  const b = remember(db, tokenizer, cfg, { projectId: project.id, kind: 'env', title: '出图服务端口说明', body: '本地调试端口 8189', now: 2 });
+  proposeMerges({ db, cfg, tokenizer, now: 10 }, { projectId: project.id });
+  const link = db.get("SELECT * FROM memory_link WHERE rel = 'contradicts'");
+  assert.ok(link, 'conflicting numbers on overlapping topic must be linked');
+  assert.ok([a.memory.id, b.memory.id].includes(link.from_id));
+});

@@ -124,7 +124,8 @@ window.__ModuleLoader__.load({
       background: T.bg2,
       border: `1px solid ${T.borderSoft}`,
     };
-    const CODE = { color: T.primary, background: T.bg0, padding: '1px 5px', borderRadius: 4, fontFamily: 'Consolas, monospace' };
+    const FONT_MONO = 'Consolas, ui-monospace, SFMono-Regular, Menlo, monospace';
+    const CODE = { color: T.primary, background: T.bg0, padding: '1px 5px', borderRadius: 4, fontFamily: FONT_MONO };
 
     function fmtTime(ms) {
       if (!ms) return '—';
@@ -568,7 +569,7 @@ window.__ModuleLoader__.load({
                             margin: 0,
                             padding: 8,
                             borderRadius: 6,
-                            background: T.bg,
+                            background: T.bg0,
                             color: T.textSoft,
                             fontFamily: FONT_MONO,
                             fontSize: 11,
@@ -971,14 +972,14 @@ window.__ModuleLoader__.load({
             : h(
                 'div',
                 { style: { display: 'flex', flexDirection: 'column', gap: 4, maxHeight: 240, overflowY: 'auto' } },
-                ...auditRows.map((row) =>
+                ...auditRows.map((row, index) =>
                   h(
                     'div',
-                    { key: row.id, style: { display: 'flex', alignItems: 'center', gap: 8, fontSize: 11, padding: '4px 8px', borderRadius: 6, background: T.bg3 } },
+                    { key: row.id || `aud_${index}`, style: { display: 'flex', alignItems: 'center', gap: 8, fontSize: 11, padding: '4px 8px', borderRadius: 6, background: T.bg3 } },
                     h('span', { style: { color: T.muted, fontFamily: FONT_MONO, flexShrink: 0 } }, fmtTime(row.at)),
-                    h(Badge, null, row.actor),
-                    h('span', { style: { color: T.textSoft, fontWeight: 600 } }, row.action),
-                    h('span', { style: { color: T.muted, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, `${row.targetKind}:${row.targetId}${row.note ? ` · ${row.note}` : ''}`),
+                    h(Badge, null, String(row.actor ?? 'system')),
+                    h('span', { style: { color: T.textSoft, fontWeight: 600 } }, String(row.action ?? '')),
+                    h('span', { style: { color: T.muted, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, `${row.targetKind ?? ''}:${row.targetId ?? ''}${row.note ? ` · ${row.note}` : ''}`),
                   ),
                 ),
               )

@@ -38,7 +38,7 @@ const fail = (message) => ({ ok: false, error: message });
  * @param {()=>void} [deps.invalidateSkills]
  * @param {()=>number} [deps.clock]
  */
-export function buildTools({ db, cfg, tokenizer, resolveProject, invalidateSkills = () => {}, clock = () => Date.now(), scheduler = null, dataDir = null, syncDir = null, aux = null, approval = null }) {
+export function buildTools({ db, cfg, tokenizer, resolveProject, invalidateSkills = () => {}, noteSkillUsed = null, clock = () => Date.now(), scheduler = null, dataDir = null, syncDir = null, aux = null, approval = null }) {
   const deps = { tokenizer, invalidate: invalidateSkills };
 
   /**
@@ -284,9 +284,11 @@ export function buildTools({ db, cfg, tokenizer, resolveProject, invalidateSkill
       description: 'Read one skill body plus its version history, so a revision can be proposed without guessing.',
       parameters: jsonSchema({ name: { type: 'string' } }, ['name']),
       output: textOutput('Skill detail.'),
-      async execute(args) {
+      async execute(args, exec) {
         const skill = getSkill(db, args?.name ?? '');
         if (!skill) return fail(`skill "${args?.name}" not found`);
+        const sessionId = exec?.agent?.id ?? exec?.sessionId ?? null;
+        if (sessionId && typeof noteSkillUsed === 'function') noteSkillUsed(sessionId, skill.name);
         const definition = toDefinition(db, skill, cfg.skills.providerName);
         const versions = db.all(
           'SELECT version, hash, change_reason, created_at, created_by FROM skill_version WHERE skill_id = ? ORDER BY version DESC',

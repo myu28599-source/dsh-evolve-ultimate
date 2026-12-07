@@ -9,6 +9,7 @@ import { newId } from './ids.js';
 import { sha1 } from './text.js';
 
 const NAME_RE = /^[a-z0-9][a-z0-9-]{1,62}$/;
+export const SKILL_NAME_RE = NAME_RE;
 const INVOCATION_DEFAULT = { modelInvocable: true, userInvocable: true };
 
 export function validateSkillName(name) {

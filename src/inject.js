@@ -35,7 +35,26 @@ export function buildInjection(db, tokenizer, cfg, { projectId, query = '', now 
   if (!cfg.recall.enabled || !projectId) return empty;
 
   const result = recall(db, tokenizer, cfg, { projectId, query, limit: cfg.inject.maxItems * 5, now });
-  const chosen = result.candidates.length > 0 ? result.candidates : recentCandidates(db, projectId, cfg, now);
+  const baseChosen = result.candidates.length > 0 ? result.candidates : recentCandidates(db, projectId, cfg, now);
+  const pinnedRows = db.all(
+    `SELECT * FROM memory
+      WHERE project_id = ? AND status = 'active' AND pinned = 1
+      ORDER BY updated_at DESC LIMIT ?`,
+    projectId,
+    cfg.inject.maxItems,
+  );
+  const seen = new Set(baseChosen.map((c) => c.id));
+  const chosen = [...baseChosen];
+  for (const row of pinnedRows) {
+    if (seen.has(row.id)) continue;
+    seen.add(row.id);
+    chosen.push({
+      id: row.id,
+      score: 1,
+      pinned: true,
+      row,
+    });
+  }
   if (chosen.length === 0) return empty;
 
   const entries = chosen.map((candidate) => ({
@@ -43,7 +62,7 @@ export function buildInjection(db, tokenizer, cfg, { projectId, query = '', now 
     kind: candidate.row.kind,
     title: candidate.row.title,
     body: candidate.row.body,
-    pinned: Boolean(candidate.pinned),
+    pinned: Boolean(candidate.pinned ?? candidate.row?.pinned),
     score: candidate.score,
   }));
   const packed = packInjection(entries, cfg);

@@ -8,12 +8,12 @@
 
 ### Give your Agent a memory of the road it walked — and skills it grew itself
 
-![DSH](https://img.shields.io/badge/DSH-0.2.2--rc.5%20verified-4E9BF1) ![Tests](https://img.shields.io/badge/tests-187%20suite-brightgreen) ![Node](https://img.shields.io/badge/node-%3E%3D22.19-brightgreen) ![License](https://img.shields.io/badge/license-MIT-yellow.svg) ![Telemetry](https://img.shields.io/badge/telemetry-none-blue)
+![DSH](https://img.shields.io/badge/DSH-0.2.2--rc.5%20verified-4E9BF1) ![Tests](https://img.shields.io/badge/tests-192%20suite-brightgreen) ![Node](https://img.shields.io/badge/node-%3E%3D22.19-brightgreen) ![License](https://img.shields.io/badge/license-MIT-yellow.svg) ![Telemetry](https://img.shields.io/badge/telemetry-none-blue)
 
 **Persistent memory · self-deposited skills · tiered approval · full audit · instant rollback (v0.2.0)**
 
 > **Current version `0.2.0`** · verified on **DSH `0.2.2-rc.5`** (2026-11-27) · compatible with `>= 0.2.1-rc.2 < 0.3.0`.
-> **187-test suite**: unit 153 / integration 27 / scenario 7 (1 optional jieba test skipped when `@node-rs/jieba` is not installed).
+> **192-test suite**: unit 157 / integration 28 / scenario 7 (1 optional jieba test skipped when `@node-rs/jieba` is not installed).
 
 📖 **[Full design note](docs/ARCHITECTURE.md)** — data model, event hooks, configuration table, degradation matrix and implementation status.
 🧪 **[Efficacy test](docs/EFFICACY.md)** — real-engine test, no stubs: paraphrased queries 12/12 top-1, injection budget, auto-deposition/rollback end to end, production-DB evidence (sanitized).
@@ -53,7 +53,7 @@
 ```bash
 git clone https://github.com/myu28599-source/dsh-evolve-ultimate.git
 cd dsh-evolve-ultimate
-npm test        # 187-test suite; npm install only needs optional @node-rs/jieba
+npm test        # 192-test suite; npm install only needs optional @node-rs/jieba
 ```
 
 > No model credentials and no network needed for these commands. Then in DSH: **Plugins → Add plugin → select the `dsh-evolve-ultimate` directory**, restart once. Defaults work; every key in `cordis.patch.yml` is optional.
@@ -83,7 +83,7 @@ npm test        # 187-test suite; npm install only needs optional @node-rs/jieba
 - **🚦 Tiered gates** — control-plane references, prompt hijacking, credential leakage and inline remote execution are scanned before writes; high-risk changes always ask.
 - **⏰ Two safety nets** — session-end reflection plus a 45-minute scheduler with a persistent, idempotent, pausable queue.
 - **🖥️ One graphical panel** — Settings → Evolve handles queue, skills, memories and parameters; saving writes back to `cordis.patch.yml` and restarts once.
-- **📊 Reproducible** — 187-test suite plus an end-to-end check against installed artifacts in a real Electron host (`spike/verify-installed-host.mjs`).
+- **📊 Reproducible** — 192-test suite plus an end-to-end check against installed artifacts in a real Electron host (`spike/verify-installed-host.mjs`).
 
 ## 🧰 Tool surface (13 `evolve_*` tools)
 

@@ -5,8 +5,13 @@
  * the table without bound.
  */
 import { fingerprint } from './text.js';
+import { similarity } from './memory.js';
 
-export function bumpSignal(db, cfg, { projectId, sessionId, kind, key, sample = null, at = Date.now(), windowMs = 7 * 86_400_000 }) {
+export function bumpSignal(
+  db,
+  cfg,
+  { projectId, sessionId, kind, key, sample = null, at = Date.now(), windowMs = 7 * 86_400_000, tokenizer = null, similarityThreshold = 0.45 },
+) {
   const normKey = key ?? fingerprint(sample ?? '');
   if (!normKey) return null;
   const recent = db.get(
@@ -22,7 +27,29 @@ export function bumpSignal(db, cfg, { projectId, sessionId, kind, key, sample = 
     db.run('UPDATE demand_signal SET count = count + 1, at = ? WHERE id = ?', at, recent.id);
     return { ...recent, count: Number(recent.count) + 1, at };
   }
-  db.run(
+  if (kind === 'demand' && tokenizer && sample && String(sample).trim().length >= 8) {
+    const candidates = db.all(
+      `SELECT * FROM demand_signal
+        WHERE project_id IS ? AND kind = 'demand' AND consumed_by IS NULL AND at >= ? AND sample IS NOT NULL
+        ORDER BY at DESC LIMIT 30`,
+      projectId ?? null,
+      at - windowMs,
+    );
+    let bestRow = null;
+    let bestScore = 0;
+    for (const row of candidates) {
+      const score = similarity(tokenizer, sample, row.sample);
+      if (score >= similarityThreshold && score > bestScore) {
+        bestScore = score;
+        bestRow = row;
+      }
+    }
+    if (bestRow) {
+      db.run('UPDATE demand_signal SET count = count + 1, at = ? WHERE id = ?', at, bestRow.id);
+      return { ...bestRow, count: Number(bestRow.count) + 1, at, similarity: bestScore };
+    }
+  }
+  const info = db.run(
     'INSERT INTO demand_signal(at, project_id, session_id, kind, norm_key, sample, count) VALUES (?,?,?,?,?,?,1)',
     at,
     projectId ?? null,
@@ -31,7 +58,7 @@ export function bumpSignal(db, cfg, { projectId, sessionId, kind, key, sample = 
     normKey,
     sample ? String(sample).slice(0, 240) : null,
   );
-  return { id: null, projectId, kind, normKey, count: 1, at };
+  return { id: info?.lastInsertRowid ? Number(info.lastInsertRowid) : null, projectId, kind, normKey, count: 1, at };
 }
 
 /** Signals that crossed a threshold and have not produced a proposal yet. */

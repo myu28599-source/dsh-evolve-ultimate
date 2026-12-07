@@ -204,9 +204,11 @@ function parseJsonObject(text) {
   }
 }
 
+const SKILL_SLUG_RE = /^[a-z0-9][a-z0-9-]{1,48}$/;
+
 const DRAFT_SYSTEM = [
   'You distil a repeated coding-assistant request into a concise, actionable skill draft.',
-  'Output ONLY a single JSON object with keys: "description" (<=120 chars), "whenToUse" (<=200 chars), "steps" (array of 3-6 short imperative strings).',
+  'Output ONLY a single JSON object with keys: "name" (optional kebab-case slug 3-36 chars), "description" (<=120 chars), "whenToUse" (<=200 chars), "steps" (array of 3-6 short imperative strings).',
   'Do not include markdown fences or any text outside the JSON object.',
 ].join('\n');
 
@@ -237,6 +239,8 @@ export async function draftSkillWithAux({ sample, count = null, cfg, stream, lim
         purpose: 'evolve-reflect-skill',
       });
       const parsed = parseJsonObject(text);
+      const rawName = String(parsed?.name ?? '').trim().toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '');
+      const name = SKILL_SLUG_RE.test(rawName) ? rawName : null;
       const description = String(parsed?.description ?? '').trim().slice(0, 120);
       const whenToUse = String(parsed?.whenToUse ?? '').trim().slice(0, 200);
       const steps = Array.isArray(parsed?.steps)
@@ -247,7 +251,7 @@ export async function draftSkillWithAux({ sample, count = null, cfg, stream, lim
         error.code = 'unparsable';
         throw error;
       }
-      return { description, whenToUse, steps, usage };
+      return { name, description, whenToUse, steps, usage };
     },
     {
       limiter,
@@ -267,6 +271,7 @@ export async function draftSkillWithAux({ sample, count = null, cfg, stream, lim
     attempts: result.attempts,
     usage: result.value.usage,
     draft: {
+      name: result.value.name,
       description: result.value.description,
       whenToUse: result.value.whenToUse,
       steps: result.value.steps,

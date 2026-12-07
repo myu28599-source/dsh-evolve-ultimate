@@ -18,6 +18,7 @@ import {
 } from '../../src/memory.js';
 import { recall, searchBm25, searchBigram, touchMemories, fuse, decayFactor } from '../../src/recall.js';
 import { packInjection } from '../../src/budget.js';
+import { buildInjection } from '../../src/inject.js';
 
 const setup = (overrides = {}) => {
   const db = makeDb();
@@ -309,5 +310,28 @@ test('recall: kind filter and includeArchived narrow or expand candidates', () =
   const withArchived = recall(db, tokenizer, cfg, { projectId: project.id, query: '端口 8188', kind: 'pitfall', includeArchived: true });
   assert.equal(withArchived.candidates.length, 1);
   assert.equal(withArchived.candidates[0].id, a.memory.id);
+  db.close();
+});
+
+test('inject: pinned memories remain injected even when a query matches other memories', () => {
+  const { db, tokenizer, cfg, project } = setup();
+  const pinned = remember(db, tokenizer, cfg, {
+    projectId: project.id,
+    kind: 'decision',
+    title: '架构红线约定',
+    body: '禁止跳过门禁直接落库',
+    pinned: true,
+    now: 1,
+  });
+  remember(db, tokenizer, cfg, {
+    projectId: project.id,
+    kind: 'fact',
+    title: '打包输出目录',
+    body: 'dist 目录存放构建产物',
+    now: 2,
+  });
+  const injection = buildInjection(db, tokenizer, cfg, { projectId: project.id, query: 'dist 构建产物' });
+  assert.ok(injection.items.some((item) => item.id === pinned.memory.id), 'pinned memory must be preserved');
+  assert.match(injection.text, /架构红线约定/);
   db.close();
 });

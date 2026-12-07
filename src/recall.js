@@ -56,7 +56,7 @@ export function searchBm25(db, tokens, { projectId, limit = 40, weights = {}, ki
 
 /** Bigram channel: [{ id, rank, overlap }] best first. */
 export function searchBigram(db, grams, { projectId, limit = 40, kind = null, statuses = null, includeArchived = false } = {}) {
-  const unique = [...new Set(grams)].filter(Boolean).slice(0, 64);
+  const unique = [...new Set(grams)].filter(Boolean).slice(0, 128);
   if (unique.length === 0) return [];
   const placeholders = unique.map(() => '?').join(',');
   const statusList = resolveStatuses(statuses, includeArchived);

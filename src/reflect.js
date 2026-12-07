@@ -13,8 +13,8 @@
  */
 import { createProposal } from './proposal.js';
 import { consumeSignal, hotSignals } from './signals.js';
-import { auditSkills } from './skills.js';
-import { lifecyclePass, listMemories, similarity } from './memory.js';
+import { auditSkills, getSkill, SKILL_NAME_RE } from './skills.js';
+import { lifecyclePass, listMemories, markConflict, similarity } from './memory.js';
 import { pruneLedger } from './ledger.js';
 import { fingerprint } from './text.js';
 import { newId } from './ids.js';
@@ -58,8 +58,18 @@ function hasOpenProposal(db, kind, needle) {
 
 const shortHash = (value) => fingerprint(value).slice(0, 6);
 
+function slugFromSample(sample, hash) {
+  const words = String(sample ?? '')
+    .toLowerCase()
+    .match(/[a-z][a-z0-9]{1,12}/g);
+  if (!words || words.length === 0) return `task-${hash}`;
+  const candidate = `${words.slice(0, 3).join('-')}-${hash}`.slice(0, 48);
+  return SKILL_NAME_RE.test(candidate) ? candidate : `task-${hash}`;
+}
+
 function skillDraft(sample, auxDraft = null) {
-  const name = `task-${shortHash(sample)}`;
+  const hash = shortHash(sample);
+  const name = auxDraft?.name && SKILL_NAME_RE.test(auxDraft.name) ? auxDraft.name : slugFromSample(sample, hash);
   if (auxDraft && auxDraft.description && Array.isArray(auxDraft.steps) && auxDraft.steps.length > 0) {
     const description = String(auxDraft.description).slice(0, 120);
     const whenToUse = String(auxDraft.whenToUse || `Repeat of an earlier request: ${description}`).slice(0, 200);
@@ -75,14 +85,15 @@ function skillDraft(sample, auxDraft = null) {
       '',
       '> Draft synthesised by dsh-evolve-ultimate (auxModel) from a repeated request. Review before pinning.',
     ].join('\n');
-    return { name, description, content, mode: 'aux' };
+    return { name, description, whenToUse, content, mode: 'aux' };
   }
   const description = String(sample ?? 'repeated task').slice(0, 120);
+  const whenToUse = `Repeat of an earlier request: ${description}`.slice(0, 200);
   const content = [
     `# ${name}`,
     '',
     '## When to use',
-    `Repeat of an earlier request: ${description}`,
+    whenToUse,
     '',
     '## Steps',
     '1. Confirm the request matches the trigger above.',
@@ -91,7 +102,7 @@ function skillDraft(sample, auxDraft = null) {
     '',
     '> Draft raised by dsh-evolve-ultimate from a repeated request. Review and rewrite the steps before pinning it.',
   ].join('\n');
-  return { name, description, content, mode: 'deterministic' };
+  return { name, description, whenToUse, content, mode: 'deterministic' };
 }
 
 /**
@@ -152,6 +163,8 @@ export function reflectSession({ db, cfg, tokenizer, now = Date.now() }, { sessi
     const sample = String(signal.sample ?? signal.norm_key);
     const auxDraft = overrides?.skills?.get(signal.norm_key) ?? null;
     const draft = skillDraft(sample, auxDraft);
+    const existing = getSkill(db, draft.name);
+    if (existing && existing.status !== 'tombstone') continue;
     if (hasOpenProposal(db, 'skill_create', draft.name)) continue;
     const created = createProposal(
       db,
@@ -166,6 +179,7 @@ export function reflectSession({ db, cfg, tokenizer, now = Date.now() }, { sessi
         payload: {
           name: draft.name,
           description: draft.description,
+          whenToUse: draft.whenToUse,
           content: draft.content,
           changeReason: draft.mode === 'aux' ? 'repeated demand (aux)' : 'repeated demand',
         },
@@ -236,7 +250,9 @@ export async function reflectSessionWithAux({ db, cfg, tokenizer, aux = null, no
   return reflectSession({ db, cfg, tokenizer, now }, { sessionId, turns, invalidate, overrides });
 }
 
-/** Deduplicate near-identical memories into merge proposals. */
+const extractNumbers = (text) => new Set((String(text ?? '').match(/\b\d+(?:\.\d+)*\b/g) ?? []));
+
+/** Deduplicate near-identical memories into merge proposals and link numeric contradictions. */
 export function proposeMerges({ db, cfg, tokenizer, now = Date.now() }, { projectId }) {
   const rows = listMemories(db, projectId, { limit: 60 });
   const merges = [];
@@ -245,7 +261,17 @@ export function proposeMerges({ db, cfg, tokenizer, now = Date.now() }, { projec
       const left = rows[i];
       const right = rows[j];
       const score = similarity(tokenizer, `${left.title} ${left.body}`, `${right.title} ${right.body}`);
-      if (score < cfg.memory.mergeSimilarity) continue;
+      if (score < cfg.memory.mergeSimilarity) {
+        if (left.kind === right.kind && similarity(tokenizer, left.title, right.title) >= 0.25) {
+          const leftNums = extractNumbers(`${left.title} ${left.body}`);
+          const rightNums = extractNumbers(`${right.title} ${right.body}`);
+          if (leftNums.size > 0 && rightNums.size > 0) {
+            const diff = [...leftNums].some((n) => !rightNums.has(n)) || [...rightNums].some((n) => !leftNums.has(n));
+            if (diff) markConflict(db, left.id, right.id, { actor: 'patrol', now });
+          }
+        }
+        continue;
+      }
       const primary = Number(left.heat) >= Number(right.heat) ? left : right;
       const secondary = primary === left ? right : left;
       if (hasOpenProposal(db, 'memory_merge', primary.id)) continue;
@@ -328,6 +354,11 @@ export function createHandlers({ db, cfg, tokenizer, clock = () => Date.now(), a
         ? await aux.draftSkill({ sample, count: task.payload?.count ?? null })
         : null;
       const draft = skillDraft(sample, auxRes?.ok ? auxRes.draft : null);
+      const existing = getSkill(db, draft.name);
+      if (existing && existing.status !== 'tombstone') {
+        if (task.payload?.signalId) consumeSignal(db, task.payload.signalId, `existing:${existing.id}`);
+        return { ok: true, result: { skipped: 'skill-exists', name: existing.name } };
+      }
       if (hasOpenProposal(db, 'skill_create', draft.name)) {
         return { ok: true, result: { skipped: 'open-proposal' } };
       }
@@ -343,6 +374,7 @@ export function createHandlers({ db, cfg, tokenizer, clock = () => Date.now(), a
           payload: {
             name: draft.name,
             description: draft.description,
+            whenToUse: draft.whenToUse,
             content: draft.content,
             changeReason: draft.mode === 'aux' ? 'repeated demand (scheduler, aux)' : 'repeated demand (scheduler)',
           },
