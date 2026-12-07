@@ -18,6 +18,7 @@ import { toCandidate, toDefinition, listSkills, recordSkillCall } from './src/sk
 import { buildTools } from './src/tools.js';
 import { createRateLimiter } from './src/ratelimit.js';
 import { draftSkillWithAux, readCandidates, summarizePitfallWithAux } from './src/rerank.js';
+import { createOpenAIStream, resolveAuxApiKey } from './src/aux-openai.js';
 import { compressText } from './src/ledger.js';
 import { enqueue, runSchedulerCycle, schedulerStatus, setPaused, isPaused } from './src/scheduler.js';
 import { createHandlers, noteTurn, reflectSession, reflectSessionWithAux } from './src/reflect.js';
@@ -143,6 +144,16 @@ export function createEngine(rawConfig = {}, options = {}) {
     return { projectId: project.id, root: project.root };
   };
 
+  // Aux transport: by default the Harness-provided stream is used. When the
+  // user opts into a custom OpenAI-compatible endpoint (and a key resolves),
+  // aux calls go direct instead; the ledger labels them 'openai-compatible'.
+  let auxStream = options.stream ?? null;
+  let auxProviderLabel = cfg.auxModel.provider;
+  if (cfg.auxModel.transport === 'openai' && cfg.auxModel.apiBase && resolveAuxApiKey(cfg, env)) {
+    auxStream = createOpenAIStream({ cfg, env, fetchFn: options.fetchFn });
+    auxProviderLabel = 'openai-compatible';
+  }
+
   const limiter = createRateLimiter({ rpm: cfg.auxModel.rpm, burst: cfg.auxModel.burst }, clock);
   const syncDir = cfg.sync.path || (cfg.sync.backend !== 'none' ? join(dataDir, 'sync') : '');
 
@@ -151,7 +162,7 @@ export function createEngine(rawConfig = {}, options = {}) {
       recordUsage(db, cfg, {
         at: clock(),
         channel: 'aux_call',
-        provider: cfg.auxModel.provider,
+        provider: auxProviderLabel,
         model: cfg.auxModel.model,
         inputTokens: result.usage.inputTokens ?? null,
         outputTokens: result.usage.outputTokens ?? null,
@@ -164,7 +175,7 @@ export function createEngine(rawConfig = {}, options = {}) {
       recordUsage(db, cfg, {
         at: clock(),
         channel: 'aux_call',
-        provider: cfg.auxModel.provider,
+        provider: auxProviderLabel,
         model: cfg.auxModel.model,
         purpose: `${purpose}-degraded`,
         meta: { degraded: result.degraded, attempts: result.attempts },
@@ -173,21 +184,21 @@ export function createEngine(rawConfig = {}, options = {}) {
   };
 
   const auxRuntime = {
-    available: Boolean(cfg.auxModel.enabled && options.stream),
+    available: Boolean(cfg.auxModel.enabled && auxStream),
     async read({ candidates, query }) {
-      if (!options.stream) return { ok: false, mode: 'rrf', degraded: 'no-stream', order: [] };
+      if (!auxStream) return { ok: false, mode: 'rrf', degraded: 'no-stream', order: [] };
       const result = await readCandidates({
         candidates,
         query,
         cfg,
-        stream: options.stream,
+        stream: auxStream,
         limiter,
       });
       recordAuxUsage('recall-rank', result);
       return result;
     },
     async draftSkill({ sample, count, steps, toolSig, feedbackNotes }) {
-      if (!options.stream) return { ok: false, mode: 'deterministic', degraded: 'no-stream', draft: null };
+      if (!auxStream) return { ok: false, mode: 'deterministic', degraded: 'no-stream', draft: null };
       const result = await draftSkillWithAux({
         sample,
         count,
@@ -195,19 +206,19 @@ export function createEngine(rawConfig = {}, options = {}) {
         toolSig,
         feedbackNotes,
         cfg,
-        stream: options.stream,
+        stream: auxStream,
         limiter,
       });
       recordAuxUsage('reflect-skill', result);
       return result;
     },
     async summarizePitfall({ sample, count }) {
-      if (!options.stream) return { ok: false, mode: 'deterministic', degraded: 'no-stream', pitfall: null };
+      if (!auxStream) return { ok: false, mode: 'deterministic', degraded: 'no-stream', pitfall: null };
       const result = await summarizePitfallWithAux({
         sample,
         count,
         cfg,
-        stream: options.stream,
+        stream: auxStream,
         limiter,
       });
       recordAuxUsage('reflect-pitfall', result);
@@ -484,7 +495,7 @@ export function createEngine(rawConfig = {}, options = {}) {
         recall: cfg.recall.enabled,
         injectChars: cfg.inject.budgetChars,
         approvalMode: cfg.approval.mode,
-        auxModel: cfg.auxModel.enabled ? `${cfg.auxModel.provider}/${cfg.auxModel.model}` : 'off',
+        auxModel: cfg.auxModel.enabled ? `${auxProviderLabel}/${cfg.auxModel.model}` : 'off',
         compressToolOutputs: cfg.ledger.compressToolOutputs,
         sync: cfg.sync.enabled ? cfg.sync.backend : 'off',
       },

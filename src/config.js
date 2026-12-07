@@ -38,6 +38,13 @@ export const DEFAULT_CONFIG = {
     enabled: 'auto',
     provider: 'agnes',
     model: 'agnes-3.0-flash',
+    // 'host' routes aux calls through the Harness-provided stream; 'openai'
+    // calls an OpenAI-compatible endpoint directly (see src/aux-openai.js).
+    // Direct mode is opt-in and is the plugin's only outbound HTTP path.
+    transport: 'host',
+    apiBase: '',
+    apiKey: '',
+    apiKeyEnv: '',
     fallback: 'deterministic',
     maxCandidates: 60,
     maxInputChars: 60000,
@@ -208,6 +215,10 @@ export function normalizeConfig(raw = {}) {
   cfg.inject.maxItems = Math.trunc(clampPositive(cfg.inject.maxItems, 8));
   cfg.auxModel.maxCandidates = Math.min(120, Math.trunc(clampPositive(cfg.auxModel.maxCandidates, 60)));
   cfg.auxModel.rpm = Math.max(1, Math.trunc(clampPositive(cfg.auxModel.rpm, 10)));
+  cfg.auxModel.transport = cfg.auxModel.transport === 'openai' ? 'openai' : 'host';
+  cfg.auxModel.apiBase = String(cfg.auxModel.apiBase ?? '').trim().replace(/\/+$/, '');
+  cfg.auxModel.apiKey = String(cfg.auxModel.apiKey ?? '').trim();
+  cfg.auxModel.apiKeyEnv = String(cfg.auxModel.apiKeyEnv ?? '').trim();
   // The only supported fallback is deterministic ordering: no second free model.
   cfg.auxModel.fallback = 'deterministic';
   cfg.memory.maxBodyChars = Math.min(8000, Math.trunc(clampPositive(cfg.memory.maxBodyChars, 8000)));

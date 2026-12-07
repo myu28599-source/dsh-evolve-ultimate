@@ -817,10 +817,14 @@ window.__ModuleLoader__.load({
       { path: 'inject.hardCapChars', label: '注入硬上限（字符）', type: 'number', min: 400, max: 20000 },
       { path: 'scheduler.enabled', label: '兜底调度器', type: 'switch' },
       { path: 'scheduler.interval_minutes', label: '巡检间隔（分钟）', type: 'number', min: 1, max: 1440 },
-      { path: 'auxModel.enabled', label: '语义精读', type: 'switch', hint: '只作用于 evolve_recall(deep=true)' },
+      { path: 'auxModel.enabled', label: '语义精读', type: 'switch', hint: '辅助模型总开关：同时作用于技能/记忆沉淀（技能草案、踩坑总结）与 evolve_recall(deep=true) 的精排' },
       { path: 'auxModel.provider', label: '精读 provider', type: 'text' },
       { path: 'auxModel.model', label: '精读模型', type: 'text' },
       { path: 'auxModel.rpm', label: '精读频控（RPM）', type: 'number', min: 1, max: 120 },
+      { path: 'auxModel.transport', label: '接入方式', type: 'select', options: [['host', 'DSH 宿主模型'], ['openai', '自定义 API（OpenAI 兼容）']] },
+      { path: 'auxModel.apiBase', label: 'API 地址', type: 'text', hint: '如 https://api.deepseek.com/v1；启用自定义 API 后，沉淀用的会话样本会发送到该地址' },
+      { path: 'auxModel.apiKey', label: 'API Key', type: 'password', hint: '保存在 DSH profile 配置中；留空/不改则保持原值' },
+      { path: 'auxModel.apiKeyEnv', label: 'Key 环境变量名', type: 'text', hint: '可选，如 EVOLVE_AUX_API_KEY；面板 Key 为空时从该环境变量取 Key' },
       { path: 'approval.mode', label: '审批档位', type: 'select', options: [['tiered', '分级（推荐）'], ['all', '全部人工'], ['none', '全部自动']] },
       { path: 'approval.lowRiskAuto', label: '低危自动落库', type: 'switch', hint: '踩坑记忆、归档不需要再批准' },
       { path: 'approval.mediumRequiresConfirm', label: '中危需确认', type: 'switch' },
@@ -833,9 +837,10 @@ window.__ModuleLoader__.load({
       { path: 'security.threatScan', label: '写入威胁扫描', type: 'switch' },
     ];
 
-    function SettingsSection({ state, save, busy }) {
+    function SettingsSection({ state, save, busy, act }) {
       const current = state.config || {};
       const [draft, setDraft] = React.useState({});
+      const [auxTest, setAuxTest] = React.useState(null);
       React.useEffect(() => setDraft({}), [state.now]);
       const valueOf = (path) => (Object.hasOwn(draft, path) ? draft[path] : current[path]);
       const set = (path, value) => setDraft((prev) => ({ ...prev, [path]: value }));
@@ -888,6 +893,19 @@ window.__ModuleLoader__.load({
                 }),
               );
             }
+            if (field.type === 'password') {
+              return h(
+                Field,
+                { key: field.path, label: field.label, hint: field.hint },
+                h('input', {
+                  type: 'password',
+                  value: value ?? '',
+                  autoComplete: 'off',
+                  style: INPUT,
+                  onChange: (event) => set(field.path, event.target.value),
+                }),
+              );
+            }
             return h(
               Field,
               { key: field.path, label: field.label, hint: field.hint },
@@ -909,6 +927,28 @@ window.__ModuleLoader__.load({
             Object.keys(changed).length ? `保存 ${Object.keys(changed).length} 项` : '没有改动',
           ),
           h('button', { type: 'button', style: BTN, disabled: busy, onClick: () => setDraft({}) }, '还原'),
+          h(
+            'button',
+            {
+              type: 'button',
+              style: BTN,
+              disabled: busy || typeof act !== 'function',
+              onClick: () => {
+                setAuxTest(null);
+                act({ action: 'aux-test', values: changed }).then((payload) => {
+                  if (payload && payload.auxTest) setAuxTest(payload.auxTest);
+                });
+              },
+            },
+            '测试自定义 API 连接',
+          ),
+          auxTest
+            ? h(
+                'span',
+                { style: { color: auxTest.ok ? T.ok : T.error, fontSize: 12 } },
+                auxTest.ok ? `连接成功：${auxTest.model} · ${auxTest.latencyMs}ms` : `连接失败：${auxTest.error}`,
+              )
+            : null,
         ),
       );
     }
@@ -1079,7 +1119,7 @@ window.__ModuleLoader__.load({
         h(SkillsSection, { state, act: panel.act, busy: panel.busy }),
         h(MemoriesSection, { state, act: panel.act, busy: panel.busy }),
         h(SyncAndAuditSection, { state, act: panel.act, busy: panel.busy }),
-        h(SettingsSection, { state, save: panel.save, busy: panel.busy }),
+        h(SettingsSection, { state, save: panel.save, busy: panel.busy, act: panel.act }),
         h(HelpSection, null),
       );
     }

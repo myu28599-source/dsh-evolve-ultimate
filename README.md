@@ -8,12 +8,12 @@
 
 ### 让 Agent 记住走过的路，也长出自己的技能
 
-![DSH](https://img.shields.io/badge/DSH-0.2.2--rc.5%20verified-4E9BF1) ![Tests](https://img.shields.io/badge/tests-199%20suite-brightgreen) ![Node](https://img.shields.io/badge/node-%3E%3D24.9-brightgreen) ![License](https://img.shields.io/badge/license-MIT-yellow.svg) ![Telemetry](https://img.shields.io/badge/telemetry-none-blue)
+![DSH](https://img.shields.io/badge/DSH-0.2.2--rc.5%20verified-4E9BF1) ![Tests](https://img.shields.io/badge/tests-207%20suite-brightgreen) ![Node](https://img.shields.io/badge/node-%3E%3D24.9-brightgreen) ![License](https://img.shields.io/badge/license-MIT-yellow.svg) ![Telemetry](https://img.shields.io/badge/telemetry-none-blue)
 
-**长期记忆 · 技能自沉淀 · 轨迹统计 · 分级审批 · 全程审计 · 随时回滚（v0.2.1）**
+**长期记忆 · 技能自沉淀 · 轨迹统计 · 分级审批 · 全程审计 · 随时回滚（v0.3.0）**
 
-> **当前版本 `0.2.1`** · 已在 **DSH `0.2.2-rc.5`** 真机验证（2026-11-27）· 兼容 `>= 0.2.1-rc.2 < 0.3.0`。
-> **199 项测试（unit 163 / integration 29 / scenario 7）**：全套通过（未安装可选 `@node-rs/jieba` 时跳过 1 项 jieba 专项测试）。
+> **当前版本 `0.3.0`** · 已在 **DSH `0.2.2-rc.5`** 真机验证（2026-11-27）· 兼容 `>= 0.2.1-rc.2 < 0.3.0`。
+> **207 项测试（unit 171 / integration 29 / scenario 7）**：全套通过（未安装可选 `@node-rs/jieba` 时跳过 1 项 jieba 专项测试）。
 
 📖 **[完整设计说明](docs/ARCHITECTURE.md)** —— 数据模型 / 事件钩子 / 配置全表 / 失败降级 / 实现状态。
 🧪 **[实效实测](docs/EFFICACY.md)** —— 不用测试桩直驱真实引擎：改述查询 12/12 top1、注入预算、自动沉淀/回滚全链路、生产库证据（脱敏）。
@@ -53,7 +53,7 @@
 ```powershell
 git clone https://github.com/myu28599-source/dsh-evolve-ultimate.git
 cd dsh-evolve-ultimate
-npm test        # 199 项测试；install 只需要可选依赖 @node-rs/jieba
+npm test        # 207 项测试；install 只需要可选依赖 @node-rs/jieba
 ```
 
 > 上面三条**不需要模型凭据、不需要联网**。然后在 DSH：**Plugins → Add plugin → 选择 `dsh-evolve-ultimate` 目录**，重启一次 DSH 即可；默认配置可用，`cordis.patch.yml` 里的键都是可选项。
@@ -91,7 +91,7 @@ npm test        # 199 项测试；install 只需要可选依赖 @node-rs/jieba
 - **🚦 分级门禁**——控制面引用 / 指令劫持 / 凭据泄漏 / 内联远程执行，写入前扫描命中即拦；高危变更永远人工确认。
 - **⏰ 双保险兜底**——会话结束立即复盘；另有独立的 45 分钟低频调度器扫未复盘会话（支持从 `sessionQuery` 回填历史轨迹）、积压提案、记忆衰减、技能体检，队列落盘、幂等、可暂停。
 - **🖥️ 图形面板**——**设置 → Evolve** 一块面板管完队列、技能、记忆、同步冲突、审计日志、参数；保存写回 `cordis.patch.yml` 并自动重启一次。
-- **📊 可复现验证**——199 项测试（`npm test`）+ 真实 Electron 宿主运行时的安装产物链路（`spike/verify-installed-host.mjs`）。
+- **📊 可复现验证**——207 项测试（`npm test`）+ 真实 Electron 宿主运行时的安装产物链路（`spike/verify-installed-host.mjs`）。
 
 ## 🗺️ 插件全景
 
@@ -151,9 +151,9 @@ DeepSeek Harness (cordis)
 
 默认 `[2, 6]` 表示低峰时段允许跑重型巡检；窗口外调度器照常 tick，只是 `allowHeavy = false`，重型任务延后。`forced`（例如 `/evolve scheduler run`）会绕过窗口限制。`idle_only`、`misfire_grace_minutes` 是另外两道独立闸。
 
-### 4. `spike/` 里有 `fetch`，但运行时没有
+### 4. 默认零外呼；唯一的出口是你亲手打开的辅助模型 API
 
-`spike/probe-aux-live.mjs` 是人工调试用的真实 provider 探针，从环境变量读 key；`package.json` 的 `files` 不含 `spike/`，插件运行时不会加载它。判断「无外呼」应 grep `src/` 与 `index.js`，而不是整个仓库。
+插件默认不发任何网络请求：沉淀与精读默认走 DSH 宿主已配置的模型。自 v0.3.0 起，设置面板可把辅助模型切换为「自定义 API（OpenAI 兼容）」（`auxModel.transport: 'openai'`），此时 `src/aux-openai.js` 会把沉淀用的会话样本发送到**你自己填写的地址**——这是运行时唯一的对外通道，且必须由你主动启用并提供 Key（面板填写或环境变量）才存在。除此之外，`spike/probe-aux-live.mjs` 是人工调试用的真实 provider 探针（不在 `package.json` 的 `files` 里，运行时不会加载）。判断「无外呼」应 grep `src/` 与 `index.js`，而不是整个仓库。
 
 ## 🧰 工具面（13 个 `evolve_*`）
 

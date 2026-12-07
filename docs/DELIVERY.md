@@ -1,5 +1,13 @@
 # 增量交付记录
 
+## 增量 3（v0.3.0 自定义辅助模型 API，2026-12-08）
+
+- **新功能**：设置面板可把负责技能/记忆沉淀的辅助模型（auxModel）切换为用户自备的 OpenAI 兼容 API。新增 `src/aux-openai.js`：实现与宿主 stream 相同的 chunk 协议（非流式 `/chat/completions`、usage 映射、429 Retry-After、超时中止、错误脱敏），沉淀/踩坑总结/精排三处调用面零改动；限流与失败降级复用既有策略。
+- **配置**：`auxModel` 新增 `transport`（`host` 默认 / `openai`）、`apiBase`、`apiKey`、`apiKeyEnv`；Key 解析顺序为面板 Key → 环境变量（默认 `EVOLVE_AUX_API_KEY`）。账本中直连调用记为 provider `openai-compatible`。
+- **面板**：白名单新增四键；`apiKey` 为 secret——快照只下发掩码（`••••` + 末 4 位），掩码回传视为未修改不会覆盖真 Key；新增 `aux-test` action（支持用未保存的面板值测试）与设置页「测试自定义 API 连接」按钮。
+- **隐私口径**：默认仍零外呼；仅当用户主动启用自定义 API 时，沉淀样本会发送到其配置的地址，README 与面板 hint 均已明示。
+- **测试**：新增 `test/unit/aux-openai.test.js` 8 项（请求形状/Key 不入 body、usage 映射、429、掩码、aux-test、引擎选路）；全套 207 项：206 通过 / 0 失败 / 1 跳过（可选 jieba）。
+
 ## 增量 2（v0.2.1 修复版，2026-12-08）
 
 - **跨平台路径修复**：`src/native-skills.js` 的 `expandPath` 中 `~` 分支此前直接返回 `path.join(home, …)` 而未像普通分支一样 `path.resolve`；当 home 在当前平台不是绝对路径（如 POSIX 上出现 Windows 风格 `C:/home`）时，extra 根目录会是相对路径，与其他根不一致。现统一 resolve，`test/unit/native-skills.test.js` 在 Linux 上全过（此前 1 项失败）。

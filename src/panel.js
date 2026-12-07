@@ -22,6 +22,8 @@ import { ledgerSummary } from './ledger.js';
 import { schedulerStatus } from './scheduler.js';
 import { trajectoryStats } from './trajectory.js';
 import { resolveConflict, rollbackFromSnapshot, syncOnce, syncStatus } from './sync.js';
+import { normalizeConfig } from './config.js';
+import { testAuxConnection } from './aux-openai.js';
 
 export const ROUTES = {
   state: '/_dsh/evolve-ultimate/state',
@@ -39,6 +41,10 @@ const CONFIG_RULES = {
   'auxModel.model': { type: 'string', max: 120 },
   'auxModel.fallback': { type: 'string', max: 32 },
   'auxModel.rpm': { type: 'number', min: 1, max: 120 },
+  'auxModel.transport': { type: 'string', oneOf: ['host', 'openai'] },
+  'auxModel.apiBase': { type: 'string', max: 300 },
+  'auxModel.apiKeyEnv': { type: 'string', max: 64 },
+  'auxModel.apiKey': { type: 'string', max: 512, secret: true },
   'scheduler.enabled': { type: 'boolean' },
   'scheduler.interval_minutes': { type: 'number', min: 1, max: 1440 },
   'scheduler.idle_only': { type: 'boolean' },
@@ -86,6 +92,9 @@ export function sanitizeConfigPatch(values) {
     } else if (rule.type === 'string') {
       const text = String(raw ?? '').trim();
       if (!text || text.length > rule.max) continue;
+      // A masked secret coming back from the page means "unchanged": never
+      // write the mask over the stored key.
+      if (rule.secret && text.startsWith('••••')) continue;
       if (rule.oneOf && !rule.oneOf.includes(text)) continue;
       setPath(patch, path, text);
       accepted += 1;
@@ -94,14 +103,20 @@ export function sanitizeConfigPatch(values) {
   return accepted ? patch : null;
 }
 
+/** Secrets leave the host only as a mask: bullet prefix + last 4 chars. */
+function maskSecret(value) {
+  const text = String(value ?? '');
+  return text ? `••••${text.slice(-4)}` : '';
+}
+
 function flattenConfig(cfg) {
   const values = {};
-  for (const path of Object.keys(CONFIG_RULES)) {
+  for (const [path, rule] of Object.entries(CONFIG_RULES)) {
     let node = cfg;
     for (const key of path.split('.')) {
       node = node && typeof node === 'object' ? node[key] : undefined;
     }
-    if (node !== undefined) values[path] = node;
+    if (node !== undefined) values[path] = rule.secret ? maskSecret(node) : node;
   }
   return values;
 }
@@ -511,6 +526,31 @@ export function runPanelAction({ db, cfg, engine, tokenizer, clock = () => Date.
   }
 }
 
+/**
+ * Async entry for actions that do I/O. Only `aux-test` is async today; every
+ * other action delegates to the synchronous `runPanelAction` unchanged. The
+ * test runs against the saved config merged with any unsaved panel values
+ * (`body.values`), so the user can verify an endpoint before saving it.
+ */
+export async function runPanelActionAsync({ db, cfg, engine, tokenizer, clock = () => Date.now(), env = process.env, home = os.homedir(), body }) {
+  const input = body && typeof body === 'object' ? body : {};
+  if (String(input.action ?? '') !== 'aux-test') {
+    return runPanelAction({ db, cfg, engine, tokenizer, clock, env, home, body });
+  }
+  let testCfg = cfg;
+  if (input.values && typeof input.values === 'object') {
+    const patch = sanitizeConfigPatch(input.values);
+    if (patch) testCfg = normalizeConfig(deepMergeConfig(cfg, patch));
+  }
+  const auxTest = await testAuxConnection({ cfg: testCfg, env });
+  return {
+    ok: auxTest.ok,
+    auxTest,
+    state: panelState({ db, cfg, engine, clock, env, home }),
+    ...(auxTest.ok ? {} : { error: auxTest.error }),
+  };
+}
+
 function deepMergeConfig(current, patch) {
   const base = current && typeof current === 'object' ? { ...current } : {};
   for (const [key, value] of Object.entries(patch)) {
@@ -613,7 +653,7 @@ export function installPanelRoutes({ ctx, engine, service, log = () => {} }) {
       const body = await readJsonBody(req);
       if (!body) return sendJson(res, 400, { ok: false, error: '请求体不是合法 JSON' });
       try {
-        const result = runPanelAction({ db, cfg, engine, tokenizer, body });
+        const result = await runPanelActionAsync({ db, cfg, engine, tokenizer, body });
         return sendJson(res, result.ok ? 200 : 400, result);
       } catch (error) {
         log('warn', 'panel action failed', error);
