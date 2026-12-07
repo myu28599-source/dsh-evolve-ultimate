@@ -8,11 +8,11 @@
 
 ### 让 Agent 记住走过的路，也长出自己的技能
 
-![DSH](https://img.shields.io/badge/DSH-0.2.2--rc.5%20verified-4E9BF1) ![Tests](https://img.shields.io/badge/tests-199%20suite-brightgreen) ![Node](https://img.shields.io/badge/node-%3E%3D22.19-brightgreen) ![License](https://img.shields.io/badge/license-MIT-yellow.svg) ![Telemetry](https://img.shields.io/badge/telemetry-none-blue)
+![DSH](https://img.shields.io/badge/DSH-0.2.2--rc.5%20verified-4E9BF1) ![Tests](https://img.shields.io/badge/tests-199%20suite-brightgreen) ![Node](https://img.shields.io/badge/node-%3E%3D24.9-brightgreen) ![License](https://img.shields.io/badge/license-MIT-yellow.svg) ![Telemetry](https://img.shields.io/badge/telemetry-none-blue)
 
-**长期记忆 · 技能自沉淀 · 轨迹统计 · 分级审批 · 全程审计 · 随时回滚（v0.2.0）**
+**长期记忆 · 技能自沉淀 · 轨迹统计 · 分级审批 · 全程审计 · 随时回滚（v0.2.1）**
 
-> **当前版本 `0.2.0`** · 已在 **DSH `0.2.2-rc.5`** 真机验证（2026-11-27）· 兼容 `>= 0.2.1-rc.2 < 0.3.0`。
+> **当前版本 `0.2.1`** · 已在 **DSH `0.2.2-rc.5`** 真机验证（2026-11-27）· 兼容 `>= 0.2.1-rc.2 < 0.3.0`。
 > **199 项测试（unit 163 / integration 29 / scenario 7）**：全套通过（未安装可选 `@node-rs/jieba` 时跳过 1 项 jieba 专项测试）。
 
 📖 **[完整设计说明](docs/ARCHITECTURE.md)** —— 数据模型 / 事件钩子 / 配置全表 / 失败降级 / 实现状态。

@@ -1,5 +1,11 @@
 # 增量交付记录
 
+## 增量 2（v0.2.1 修复版，2026-12-08）
+
+- **跨平台路径修复**：`src/native-skills.js` 的 `expandPath` 中 `~` 分支此前直接返回 `path.join(home, …)` 而未像普通分支一样 `path.resolve`；当 home 在当前平台不是绝对路径（如 POSIX 上出现 Windows 风格 `C:/home`）时，extra 根目录会是相对路径，与其他根不一致。现统一 resolve，`test/unit/native-skills.test.js` 在 Linux 上全过（此前 1 项失败）。
+- **Node 下限对齐**：插件声明的 `engines.node` 由 `>=22.19.0` 提升为 `>=24.9.0`，与已验证宿主 DSH `0.2.2-rc.5` 的实际要求（`@deepseek-ai/dsh` engines `>=24.9.0`）一致；README / README.en 的 Node 徽章同步。
+- **版本**：`0.2.0` → `0.2.1`（package.json 与双语 README 同步）。
+
 ## 增量 1（I0–I4 + 复盘/调度器，2026-11-27）
 
 ### 变更清单

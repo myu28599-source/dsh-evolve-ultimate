@@ -1,12 +1,12 @@
 {
   "name": "dsh-evolve-ultimate",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "private": true,
   "type": "module",
   "description": "Cross-session memory, self-deposited skills, tiered approval, audit and rollback for DeepSeek Harness.",
   "license": "MIT",
   "engines": {
-    "node": ">=22.19.0",
+    "node": ">=24.9.0",
     "dsh": ">=0.2.1-rc.2 <0.3.0"
   },
   "exports": {

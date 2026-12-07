@@ -47,8 +47,12 @@ export function parseFrontmatter(text) {
 function expandPath(value, home) {
   const raw = String(value ?? '').trim();
   if (!raw) return null;
-  if (raw === '~') return home;
-  if (raw.startsWith('~/') || raw.startsWith('~\\')) return path.join(home, raw.slice(2));
+  // Always resolve: the `~` branch must go through path.resolve like the
+  // plain branch below, otherwise a home that is not absolute on the
+  // current platform (e.g. a Windows-style `C:/home` seen from POSIX)
+  // yields a relative root while every other root is absolute.
+  if (raw === '~') return path.resolve(home);
+  if (raw.startsWith('~/') || raw.startsWith('~\\')) return path.resolve(path.join(home, raw.slice(2)));
   return path.resolve(raw);
 }
 
