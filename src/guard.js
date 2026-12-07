@@ -59,6 +59,7 @@ export function scanText(text) {
 
 const ALLOWED_KINDS = new Set([
   'memory_write',
+  'memory_review',
   'memory_update',
   'memory_merge',
   'memory_archive',
@@ -68,6 +69,8 @@ const ALLOWED_KINDS = new Set([
   'skill_rewrite',
   'skill_delete',
   'skill_review',
+  'native_skill_review',
+  'native_skill_retire',
 ]);
 
 /**

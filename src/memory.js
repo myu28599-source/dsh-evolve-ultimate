@@ -6,6 +6,52 @@
  */
 import { newId } from './ids.js';
 import { fingerprint, sha1 } from './text.js';
+import { buildVolatility, classifyVolatility, readVolatility, tierDays } from './volatility.js';
+
+const DAY_MS = 86_400_000;
+
+function parseMetaJson(text) {
+  try {
+    const parsed = JSON.parse(text ?? '{}');
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+/**
+ * Decide the volatility block for a fresh write. An explicit
+ * input.meta.volatility (object, or null = "human judged this stable")
+ * always wins and is recorded as manual; otherwise the deterministic
+ * classifier runs unless volatility is disabled in config.
+ */
+function resolveWriteVolatility(cfg, input, fields, now) {
+  const meta = input.meta && typeof input.meta === 'object' ? { ...input.meta } : {};
+  if (input.meta && typeof input.meta === 'object' && 'volatility' in input.meta) {
+    const explicit = input.meta.volatility;
+    if (explicit === null) {
+      meta.volatility = buildVolatility({ tier: null, reasons: ['manual'], now, cfg, manual: true });
+    } else if (explicit && typeof explicit === 'object') {
+      const tier = explicit.tier === 'short' || explicit.tier === 'medium' ? explicit.tier : null;
+      meta.volatility = {
+        tier,
+        reasons: Array.isArray(explicit.reasons) ? explicit.reasons : ['manual'],
+        classifiedAt: explicit.classifiedAt ?? now,
+        reviewAfter: tier ? explicit.reviewAfter ?? now + tierDays(cfg, tier) * DAY_MS : null,
+        lastVerifiedAt: explicit.lastVerifiedAt ?? null,
+        manual: true,
+      };
+    } else {
+      delete meta.volatility;
+    }
+    return meta;
+  }
+  if (cfg?.volatility?.enabled === false) return meta;
+  const { tier, reasons } = classifyVolatility(fields);
+  if (tier) meta.volatility = buildVolatility({ tier, reasons, now, cfg });
+  else delete meta.volatility;
+  return meta;
+}
 
 export const MEMORY_KINDS = new Set([
   'fact',
@@ -131,6 +177,7 @@ export function remember(db, tokenizer, cfg, input) {
     }
   }
 
+  const meta = resolveWriteVolatility(cfg, input, { kind, title, body, tags }, now);
   const id = newId('mem', now);
   const confidence = clamp01(input.confidence ?? 0.6);
   db.tx((h) => {
@@ -157,7 +204,7 @@ export function remember(db, tokenizer, cfg, input) {
       input.pinned ? 1 : 0,
       now,
       now,
-      JSON.stringify(input.meta ?? {}),
+      JSON.stringify(meta),
     );
     h.run(
       `INSERT INTO memory_rev(memory_id, version, title, body, tags, change, created_at, created_by, hash)
@@ -188,15 +235,26 @@ export function updateMemory(db, tokenizer, cfg, { id, title, body, tags, change
   const nextTags = tags != null ? String(tags).trim() : current.tags;
   const version = Number(current.version) + 1;
 
+  // Content changed → reclassify volatility and restart the review clock,
+  // unless a human pinned the tag manually or the classifier is disabled.
+  const nextMeta = parseMetaJson(current.meta_json);
+  const prevVol = readVolatility(current);
+  if (!prevVol?.manual && cfg?.volatility?.enabled !== false) {
+    const { tier, reasons } = classifyVolatility({ kind: current.kind, title: nextTitle, body: nextBody, tags: nextTags });
+    if (tier) nextMeta.volatility = buildVolatility({ tier, reasons, now, cfg });
+    else delete nextMeta.volatility;
+  }
+
   db.tx((h) => {
     h.run(
-      'UPDATE memory SET title = ?, body = ?, tags = ?, version = ?, updated_at = ?, norm_key = ? WHERE id = ?',
+      'UPDATE memory SET title = ?, body = ?, tags = ?, version = ?, updated_at = ?, norm_key = ?, meta_json = ? WHERE id = ?',
       nextTitle,
       nextBody,
       nextTags,
       version,
       now,
       fingerprint(nextTitle, nextBody),
+      JSON.stringify(nextMeta),
       id,
     );
     h.run(

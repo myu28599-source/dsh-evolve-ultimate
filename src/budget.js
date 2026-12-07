@@ -11,7 +11,10 @@ const ELLIPSIS = '…';
 function renderEntry(entry, bodyLimit) {
   const body = bodyLimit == null ? entry.body : truncate(entry.body, bodyLimit);
   const tag = entry.kind ? `${entry.kind}｜` : '';
-  return `- ${tag}${entry.title}：${body}`;
+  // The note rides after the (possibly truncated) body, so a verify-first
+  // warning can never be cut away by the budget ladder.
+  const note = entry.note ? ` ${entry.note}` : '';
+  return `- ${tag}${entry.title}：${body}${note}`;
 }
 
 function truncate(text, limit) {
@@ -43,6 +46,7 @@ export function packInjection(candidates, cfg) {
       kind: entry.kind ?? '',
       title: String(entry.title ?? '').trim(),
       body: String(entry.body ?? '').trim(),
+      note: entry.note ? String(entry.note) : null,
       pinned: Boolean(entry.pinned),
       score: entry.score ?? 0,
     }));

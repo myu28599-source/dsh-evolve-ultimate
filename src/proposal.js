@@ -16,9 +16,12 @@ import {
   updateMemory,
 } from './memory.js';
 import { getSkill, pinSkill, rollbackSkill, saveSkill, setSkillStatus } from './skills.js';
+import { quarantineNativeSkill, restoreNativeSkill } from './native-retire.js';
+import { readVolatility, tierDays, writeVolatilityMeta } from './volatility.js';
 
 export const RISK = {
   memory_write: 'low',
+  memory_review: 'low',
   memory_archive: 'low',
   memory_update: 'medium',
   memory_merge: 'medium',
@@ -27,8 +30,33 @@ export const RISK = {
   skill_rewrite: 'high',
   skill_delete: 'high',
   skill_review: 'medium',
+  native_skill_review: 'medium',
+  native_skill_retire: 'high',
   physical_delete: 'high',
 };
+
+/** kv-backed review state for native skills (kept in sync with skill-audit.js). */
+const nativeReviewKey = (name) => `native-review:${name}`;
+function readNativeReview(db, name) {
+  try {
+    const raw = db.get('SELECT v FROM kv WHERE k = ?', nativeReviewKey(name))?.v;
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
+function writeNativeReview(db, name, state, now) {
+  if (state == null) {
+    db.run('DELETE FROM kv WHERE k = ?', nativeReviewKey(name));
+    return;
+  }
+  db.run(
+    'INSERT INTO kv(k, v, updated_at) VALUES (?,?,?) ON CONFLICT(k) DO UPDATE SET v = excluded.v, updated_at = excluded.updated_at',
+    nativeReviewKey(name),
+    JSON.stringify(state),
+    now,
+  );
+}
 
 /** Append one audit row. Never updated, never deleted by the engine. */
 export function audit(db, entry) {
@@ -171,6 +199,9 @@ export function summarize(row) {  let payload = {};
   } catch {
     payload = {};
   }
+  if (row.kind === 'memory_review') {
+    return `复核易过期记忆「${payload.title ?? payload.id ?? ''}」（${payload.tier ?? 'volatile'}，已到期）`;
+  }
   if (payload.title) return `${row.kind}: ${payload.title}`;
   if (payload.name) return `${row.kind}: ${payload.name}`;
   if (payload.id) return `${row.kind}: ${payload.id}`;
@@ -261,6 +292,29 @@ export function applyProposal(db, cfg, id, deps = {}) {
         }
         result.memoryId = written.memory.id;
         result.created = true;
+        break;
+      }
+      case 'memory_review': {
+        // Approving a volatile-memory review means "still valid": renew the
+        // review clock and stamp the verification. Content and status are
+        // deliberately untouched; rejecting the proposal is the user's
+        // signal that it went stale (they archive it from the panel).
+        const before = getMemory(db, payload.id);
+        if (!before) throw new Error(`evolve: memory ${payload.id} not found`);
+        result.memoryId = payload.id;
+        const prev = readVolatility(before);
+        result.previousVolatility = prev;
+        if (prev?.tier) {
+          const next = {
+            ...prev,
+            lastVerifiedAt: now,
+            reviewAfter: now + tierDays(cfg, prev.tier) * 86_400_000,
+          };
+          writeVolatilityMeta(db, payload.id, next);
+          result.reviewAfter = next.reviewAfter;
+        } else {
+          result.note = 'memory is no longer tagged volatile; nothing to renew';
+        }
         break;
       }
       case 'memory_update': {
@@ -392,6 +446,46 @@ export function applyProposal(db, cfg, id, deps = {}) {
         result.skill = skill.name;
         break;
       }
+      case 'native_skill_review': {
+        // Record-only: the review verdict lives in kv; no file is touched.
+        result.skill = payload.name;
+        result.previousReview = readNativeReview(db, payload.name);
+        writeNativeReview(
+          db,
+          payload.name,
+          {
+            recommendation: payload.recommendation ?? 'watch',
+            reasons: Array.isArray(payload.reasons) ? payload.reasons : [],
+            score: payload.score ?? null,
+            at: now,
+            proposalId: proposal.id,
+          },
+          now,
+        );
+        break;
+      }
+      case 'native_skill_retire': {
+        // Hard retirement: quarantine the whole skill directory. Without a
+        // dataDir there is nowhere safe to move it, so fail loudly.
+        if (!deps.dataDir) throw new Error('evolve: native_skill_retire needs deps.dataDir (quarantine location unknown)');
+        const quarantined = quarantineNativeSkill({
+          dataDir: deps.dataDir,
+          item: {
+            name: payload.name,
+            dirName: payload.dirName,
+            origin: payload.origin ?? null,
+            sourcePath: payload.sourcePath,
+          },
+          cfg,
+          now,
+          proposalId: proposal.id,
+        });
+        result.skill = payload.name;
+        result.quarantinePath = quarantined.quarantinePath;
+        result.originalPath = quarantined.originalPath;
+        result.hash = quarantined.hash;
+        break;
+      }
       default:
         throw new Error(`evolve: unsupported proposal kind ${proposal.kind}`);
     }
@@ -418,7 +512,7 @@ export function applyProposal(db, cfg, id, deps = {}) {
     });
   });
 
-  if (deps.invalidate && (proposal.kind.startsWith('skill') || proposal.kind === 'physical_delete')) {
+  if (deps.invalidate && (proposal.kind.startsWith('skill') || proposal.kind.startsWith('native_skill') || proposal.kind === 'physical_delete')) {
     try {
       deps.invalidate();
     } catch {
@@ -429,7 +523,7 @@ export function applyProposal(db, cfg, id, deps = {}) {
 }
 
 /** Undo an applied proposal. Irreversible mutations refuse and say so. */
-export function rollbackProposal(db, cfg, id, { actor = 'user', now = Date.now(), tokenizer, invalidate } = {}) {
+export function rollbackProposal(db, cfg, id, { actor = 'user', now = Date.now(), tokenizer, invalidate, dataDir = null } = {}) {
   const proposal = getProposal(db, id);
   if (!proposal) throw new Error(`evolve: proposal ${id} not found`);
   if (proposal.status !== 'applied') throw new Error(`evolve: proposal ${id} is ${proposal.status}, not applied`);
@@ -455,6 +549,13 @@ export function rollbackProposal(db, cfg, id, { actor = 'user', now = Date.now()
         if (applied.memoryId) {
           setMemoryStatus(db, tokenizer, applied.memoryId, 'tombstone', { reason: `rollback:${id}`, now });
           report.reverted.push(`memory:${applied.memoryId}:tombstone`);
+        }
+        break;
+      }
+      case 'memory_review': {
+        if (applied.memoryId) {
+          writeVolatilityMeta(db, applied.memoryId, applied.previousVolatility ?? null);
+          report.reverted.push(`memory:${applied.memoryId}:volatility-restored`);
         }
         break;
       }
@@ -521,6 +622,24 @@ export function rollbackProposal(db, cfg, id, { actor = 'user', now = Date.now()
           setSkillStatus(db, applied.skill, 'active', { now });
           report.reverted.push(`skill:${applied.skill}:active`);
         }
+        break;
+      }
+      case 'native_skill_review': {
+        writeNativeReview(db, payload.name, applied.previousReview ?? null, now);
+        report.reverted.push(`native-skill:${payload.name}:review-cleared`);
+        break;
+      }
+      case 'native_skill_retire': {
+        if (!dataDir) throw new Error('evolve: rolling back native_skill_retire needs a dataDir');
+        const restored = restoreNativeSkill({ dataDir, name: applied.skill ?? payload.name, now });
+        if (!restored.ok) {
+          throw new Error(
+            restored.conflict === 'resurrected-conflict'
+              ? `evolve: resurrected-conflict: ${restored.originalPath} exists again; refusing to overwrite it`
+              : `evolve: cannot restore native skill: ${restored.error ?? 'unknown'}`,
+          );
+        }
+        report.reverted.push(`native-skill:${restored.name}:restored`);
         break;
       }
       default:

@@ -258,9 +258,46 @@ export function toDefinition(db, row, providerName = 'evolve-ultimate') {
   };
 }
 
+/** Per-signal score deductions for the unified skill audit (100 = healthy). */
+export const SKILL_AUDIT_PENALTIES = [
+  [/^low-success/, 35],
+  [/^unused-for-long/, 25],
+  [/^redundant-steps/, 20],
+  [/^duplicate-of:/, 20],
+  [/^narrow-or-missing-when-to-use/, 15],
+];
+
+/** Score a list of audit reasons: 100 minus the penalty of each signal. */
+export function scoreReasons(reasons, penalties = SKILL_AUDIT_PENALTIES) {
+  let score = 100;
+  for (const reason of reasons ?? []) {
+    const hit = penalties.find(([re]) => re.test(reason));
+    if (hit) score -= hit[1];
+  }
+  return Math.max(0, Math.min(100, score));
+}
+
+const lineSetOf = (content) =>
+  new Set(
+    String(content ?? '')
+      .split('\n')
+      .map((line) => line.trim())
+      .filter(Boolean),
+  );
+
+/** Jaccard similarity of two line sets (0 when either side is too small). */
+export function lineJaccard(a, b) {
+  if (!a || !b || a.size < 3 || b.size < 3) return 0;
+  let shared = 0;
+  for (const line of a) if (b.has(line)) shared += 1;
+  return shared / (a.size + b.size - shared);
+}
+
 /**
  * Static health checks (no model call): redundant steps, over-narrow
- * applicability, poor success rate. Patrol turns findings into proposals.
+ * applicability, poor success rate, long disuse and cross-skill content
+ * overlap. Every finding carries a 0-100 health score. Patrol turns
+ * findings into proposals.
  */
 export function auditSkills(db, cfg, { projectId = null, now = Date.now(), minCalls = 3 } = {}) {
   const scope = projectId ? 'AND (project_id IS NULL OR project_id = ?)' : '';
@@ -272,10 +309,25 @@ export function auditSkills(db, cfg, { projectId = null, now = Date.now(), minCa
       LIMIT 500`,
     ...args,
   );
-  const findings = [];
-  for (const row of rows) {
+  const entries = rows.map((row) => {
     const version = currentVersion(db, row);
     const content = version?.content ?? '';
+    return { row, content, lines: lineSetOf(content) };
+  });
+  // Cross-skill overlap: flag each near-identical pair once, on the skill
+  // that sorts later by name so the report is deterministic.
+  const duplicateOf = new Map();
+  for (let i = 0; i < entries.length; i += 1) {
+    for (let j = i + 1; j < entries.length; j += 1) {
+      const sim = lineJaccard(entries[i].lines, entries[j].lines);
+      if (sim < 0.7) continue;
+      const [first, second] = [entries[i].row.name, entries[j].row.name].sort();
+      const target = second === entries[i].row.name ? entries[i] : entries[j];
+      if (!duplicateOf.has(target.row.id)) duplicateOf.set(target.row.id, first);
+    }
+  }
+  const findings = [];
+  for (const { row, content } of entries) {
     const lines = content.split('\n').map((line) => line.trim()).filter(Boolean);
     const duplicates = lines.length - new Set(lines).size;
     const calls = Number(row.calls) || 0;
@@ -287,8 +339,18 @@ export function auditSkills(db, cfg, { projectId = null, now = Date.now(), minCa
     if (row.status === 'active' && row.last_used_at && now - Number(row.last_used_at) > cfg.memory.archiveAfterDays * 86_400_000) {
       reasons.push('unused-for-long');
     }
+    if (duplicateOf.has(row.id)) reasons.push(`duplicate-of:${duplicateOf.get(row.id)}`);
     if (reasons.length > 0) {
-      findings.push({ skill: row.name, skillId: row.id, version: row.current_version, reasons, contentLength: content.length });
+      findings.push({
+        skill: row.name,
+        skillId: row.id,
+        version: row.current_version,
+        reasons,
+        score: scoreReasons(reasons),
+        pinned: Boolean(row.pinned),
+        calls,
+        contentLength: content.length,
+      });
     }
   }
   return findings;

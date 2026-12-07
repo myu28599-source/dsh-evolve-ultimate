@@ -8,12 +8,13 @@
 
 ### Give your Agent a memory of the road it walked — and skills it grew itself
 
-![DSH](https://img.shields.io/badge/DSH-0.2.2--rc.5%20verified-4E9BF1) ![Tests](https://img.shields.io/badge/tests-199%20suite-brightgreen) ![Node](https://img.shields.io/badge/node-%3E%3D22.19-brightgreen) ![License](https://img.shields.io/badge/license-MIT-yellow.svg) ![Telemetry](https://img.shields.io/badge/telemetry-none-blue)
+![DSH](https://img.shields.io/badge/DSH-0.2.2--rc.5%20verified-4E9BF1) ![Tests](https://img.shields.io/badge/tests-224%20suite-brightgreen) ![Node](https://img.shields.io/badge/node-%3E%3D24.9-brightgreen) ![License](https://img.shields.io/badge/license-MIT-yellow.svg) ![Telemetry](https://img.shields.io/badge/telemetry-none-blue)
 
-**Persistent memory · Trajectory-driven skills · Tiered approval · Full audit · Instant rollback (v0.2.0)**
+**Persistent memory · Trajectory-driven skills · Tiered approval · Full audit · Instant rollback (v2.0.0)**
 
-> **Current version `0.2.0`** · verified on **DSH `0.2.2-rc.5`** (2026-11-27) · compatible with `>= 0.2.1-rc.2 < 0.3.0`.
-> **199-test suite**: unit 163 / integration 29 / scenario 7 (1 optional jieba test skipped when `@node-rs/jieba` is not installed).
+> **Current version `2.0.0`** · verified on **DSH `0.2.2-rc.5`** (2026-11-27) · compatible with `>= 0.2.1-rc.2 < 0.3.0`.
+> **Zero outbound by default.** The only exception is opt-in: if you switch the auxiliary model to a custom OpenAI-compatible API in the settings panel (`auxModel.transport: 'openai'`), distillation samples are sent to the endpoint you configured — nothing is sent anywhere until you enable it and provide a key.
+> **224-test suite**: unit 188 / integration 29 / scenario 7 (1 optional jieba test skipped when `@node-rs/jieba` is not installed).
 
 📖 **[Full design note](docs/ARCHITECTURE.md)** — data model, event hooks, configuration table, degradation matrix and implementation status.
 🧪 **[Efficacy test](docs/EFFICACY.md)** — real-engine test, no stubs: paraphrased queries 12/12 top-1, injection budget, auto-deposition/rollback end to end, production-DB evidence (sanitized).
@@ -53,7 +54,7 @@
 ```bash
 git clone https://github.com/myu28599-source/dsh-evolve-ultimate.git
 cd dsh-evolve-ultimate
-npm test        # 199-test suite; npm install only needs optional @node-rs/jieba
+npm test        # 224-test suite; npm install only needs optional @node-rs/jieba
 ```
 
 > No model credentials and no network needed for these commands. Then in DSH: **Plugins → Add plugin → select the `dsh-evolve-ultimate` directory**, restart once. Defaults work; every key in `cordis.patch.yml` is optional.
@@ -83,7 +84,24 @@ npm test        # 199-test suite; npm install only needs optional @node-rs/jieba
 - **🚦 Tiered gates** — control-plane references, prompt hijacking, credential leakage and inline remote execution are scanned before writes; high-risk changes always ask.
 - **⏰ Two safety nets** — session-end reflection plus a 45-minute scheduler with a persistent, idempotent, pausable queue.
 - **🖥️ One graphical panel** — Settings → Evolve handles queue, skills, memories, sync conflicts, audit logs and parameters; saving writes back to `cordis.patch.yml` and restarts once.
-- **📊 Reproducible** — 199-test suite plus an end-to-end check against installed artifacts in a real Electron host (`spike/verify-installed-host.mjs`).
+- **📊 Reproducible** — 224-test suite plus an end-to-end check against installed artifacts in a real Electron host (`spike/verify-installed-host.mjs`).
+
+## 🩺 Skill audit, hard retirement and the conversation approval inbox (new in v0.4.0)
+
+- **Unified audit** — the patrol `skill_audit` now covers self-deposited skills and DSH native skills alike, each with a 0-100 health score and reasons (low success rate, long disuse, redundant steps, cross-skill overlap `duplicate-of`; native skills also get missing-version / missing-trigger, `stale-content`, `changed-since-last-audit` and `import-diverged`). Native content hashes are snapshotted in the database, so both drift and long-term stillness are detectable.
+- **Graded outcomes, proposals only** — skills still in use but with broken content get a deterministic repair draft (`skill_update`: deduped steps, backfilled trigger, no model call); strong retire signals with a low score archive the skill, everything else is demoted to `stale` watch first; pinned skills are never proposed for retirement. Native skills first get a record-only `native_skill_review` (update / retire / watch) — no file is touched at that stage.
+- **Hard retirement for native skills** — once a high-risk `native_skill_retire` proposal is approved, the skill's **whole directory** is moved into `<dataDir>/quarantine/native-skills/` with a `manifest.json`: never deleted, restorable from the settings page, and the path is verified to sit inside an allowlisted native root before anything moves. Note that a DSH upgrade may reinstall the file — the audit then flags it as `resurrected`, and restore refuses to overwrite the fresh copy (`resurrected-conflict`) until you decide which one wins.
+- **Conversation-page approval inbox** — no more settings-page trips: the composer dock stays a one-line bar (Evolve + a 命令 button) while nothing is pending, and expands into approval cards (kind / risk / waiting time + approve/reject buttons, two-step confirm for high risk) when proposals arrive, collapsing again when the queue empties. It polls every `reminders.dockPollSeconds` (default 60), so proposals the patrol creates mid-session surface on their own; the same digest (total / overdue / escalated) is in the panel snapshot's `reminders` field.
+
+## ⏳ Volatile memories: tagging, review and verify-first injection (new in v2.0.0)
+
+Some memories rot: versions move on, prices change, and "the best X" is dethroned next month. v2.0.0 adds a **fully deterministic, zero-model-call** shelf-life system for them (`src/volatility.js`):
+
+- **Tagged at write time** — the classifier combines the memory kind with content signals: `env` memories default to medium; a version number / price / superlative recommendation / model name in the text means short (review in 30 days by default); dates / URLs / temporal wording alone mean medium (90 days); internal preferences and decisions with no signal stay untagged. A `volatile` tag forces tagging, `permanent` / `stable` forces none. The verdict (tier, matched reasons, review deadline) lives in the memory's `meta_json` — no schema change.
+- **Expiry becomes a proposal** — when the patrol (`memory_maintenance`) finds a tagged memory past its deadline, it files a low-risk `memory_review` proposal that surfaces in the conversation dock inbox and the settings queue. **Approving means "still valid"**: it only renews the review clock and stamps the verification time — content and status are untouched. **Rejecting means you judged it stale**: rejection just closes the proposal, so archive (or update) the memory from the settings page afterwards; an update reclassifies it and restarts the clock. Rolling back an approved review restores the pre-renewal timestamps.
+- **Verify-first note on injection** — an overdue, unreviewed volatile memory that gets injected into a session carries "（⚠ 此记忆可能已过时，使用前先核对）" after its body (on the injected copy only, rendered after truncation so the budget ladder cannot cut it away). Not-yet-due tags stay silent.
+- **Legacy backfill** — memories written before tagging existed are classified by the patrol based on age: an old row referencing external entities becomes due immediately and gets a review proposal, capped at 10 backfills per pass so the queue never floods.
+- **Humans override** — each memory row in the settings page has a volatility toggle (short → medium → off); manual tags (`manual`) are never overwritten by automatic reclassification on update. The whole system can be switched off with `volatility.enabled` (existing tags are kept), and the cycles are tuned by `volatility.shortDays` / `volatility.mediumDays`.
 
 ## 🧰 Tool surface (13 `evolve_*` tools)
 

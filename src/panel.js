@@ -22,6 +22,13 @@ import { ledgerSummary } from './ledger.js';
 import { schedulerStatus } from './scheduler.js';
 import { trajectoryStats } from './trajectory.js';
 import { resolveConflict, rollbackFromSnapshot, syncOnce, syncStatus } from './sync.js';
+import { normalizeConfig } from './config.js';
+import { testAuxConnection } from './aux-openai.js';
+import { auditNativeSkills, proposeNativeSkillReviews, proposeSkillUpdates } from './skill-audit.js';
+import { listQuarantined, restoreNativeSkill } from './native-retire.js';
+import { pendingDigest } from './reminders.js';
+import { readVolatility, setMemoryVolatility, tierDays } from './volatility.js';
+import { proposeSkillReviews } from './reflect.js';
 
 export const ROUTES = {
   state: '/_dsh/evolve-ultimate/state',
@@ -39,6 +46,10 @@ const CONFIG_RULES = {
   'auxModel.model': { type: 'string', max: 120 },
   'auxModel.fallback': { type: 'string', max: 32 },
   'auxModel.rpm': { type: 'number', min: 1, max: 120 },
+  'auxModel.transport': { type: 'string', oneOf: ['host', 'openai'] },
+  'auxModel.apiBase': { type: 'string', max: 300 },
+  'auxModel.apiKeyEnv': { type: 'string', max: 64 },
+  'auxModel.apiKey': { type: 'string', max: 512, secret: true },
   'scheduler.enabled': { type: 'boolean' },
   'scheduler.interval_minutes': { type: 'number', min: 1, max: 1440 },
   'scheduler.idle_only': { type: 'boolean' },
@@ -47,6 +58,15 @@ const CONFIG_RULES = {
   'approval.mediumRequiresConfirm': { type: 'boolean' },
   'composer.dockEnabled': { type: 'boolean' },
   'nativeSkills.enabled': { type: 'boolean' },
+  'skillAudit.nativeStaleDays': { type: 'number', min: 1, max: 3650 },
+  'skillAudit.retireGraceDays': { type: 'number', min: 0, max: 3650 },
+  'reminders.enabled': { type: 'boolean' },
+  'reminders.staleAfterHours': { type: 'number', min: 1, max: 720 },
+  'reminders.escalateAfterDays': { type: 'number', min: 1, max: 90 },
+  'reminders.dockPollSeconds': { type: 'number', min: 15, max: 600 },
+  'volatility.enabled': { type: 'boolean' },
+  'volatility.shortDays': { type: 'number', min: 1, max: 3650 },
+  'volatility.mediumDays': { type: 'number', min: 1, max: 3650 },
   'ledger.enabled': { type: 'boolean' },
   'ledger.compressToolOutputs': { type: 'boolean' },
   'sync.enabled': { type: 'boolean' },
@@ -86,6 +106,9 @@ export function sanitizeConfigPatch(values) {
     } else if (rule.type === 'string') {
       const text = String(raw ?? '').trim();
       if (!text || text.length > rule.max) continue;
+      // A masked secret coming back from the page means "unchanged": never
+      // write the mask over the stored key.
+      if (rule.secret && text.startsWith('••••')) continue;
       if (rule.oneOf && !rule.oneOf.includes(text)) continue;
       setPath(patch, path, text);
       accepted += 1;
@@ -94,14 +117,33 @@ export function sanitizeConfigPatch(values) {
   return accepted ? patch : null;
 }
 
+/** Secrets leave the host only as a mask: bullet prefix + last 4 chars. */
+function maskSecret(value) {
+  const text = String(value ?? '');
+  return text ? `••••${text.slice(-4)}` : '';
+}
+
+/** Compact volatility summary for one memory row (null when untagged). */
+function volatilitySummary(row, cfg, now) {
+  const vol = readVolatility(row);
+  if (!vol?.tier) return null;
+  return {
+    tier: vol.tier,
+    days: tierDays(cfg, vol.tier),
+    reviewAfter: vol.reviewAfter ?? null,
+    due: vol.reviewAfter != null && Number(vol.reviewAfter) <= now,
+    manual: Boolean(vol.manual),
+  };
+}
+
 function flattenConfig(cfg) {
   const values = {};
-  for (const path of Object.keys(CONFIG_RULES)) {
+  for (const [path, rule] of Object.entries(CONFIG_RULES)) {
     let node = cfg;
     for (const key of path.split('.')) {
       node = node && typeof node === 'object' ? node[key] : undefined;
     }
-    if (node !== undefined) values[path] = node;
+    if (node !== undefined) values[path] = rule.secret ? maskSecret(node) : node;
   }
   return values;
 }
@@ -145,13 +187,45 @@ export function panelState({ db, cfg, engine, clock = () => Date.now(), env = pr
     status: row.status,
     updatedAt: row.updated_at ?? null,
   }));
+  const dataDir = engine?.dataDir ?? null;
+  let nativeAudit = [];
+  let quarantined = [];
+  try {
+    quarantined = dataDir ? listQuarantined({ dataDir }) : [];
+  } catch {
+    quarantined = [];
+  }
   const nativeSkills =
     cfg.nativeSkills?.enabled === false
       ? []
       : scanNativeSkills({ env, home, cfg, now }).skills.map(nativeSkillSummary);
+  if (cfg.nativeSkills?.enabled !== false) {
+    try {
+      nativeAudit = auditNativeSkills({ db, env, home, cfg, now, dataDir });
+    } catch {
+      nativeAudit = [];
+    }
+    const auditByName = new Map(nativeAudit.map((entry) => [entry.name, entry]));
+    for (const summary of nativeSkills) {
+      const entry = auditByName.get(summary.name);
+      summary.score = entry?.score ?? null;
+      summary.reasons = entry?.reasons ?? [];
+      summary.recommendation = entry?.recommendation ?? null;
+      summary.quarantined = false;
+    }
+    nativeAudit = nativeAudit.map((entry) => ({ ...entry, quarantined: false }));
+  }
+  const reminders =
+    cfg.reminders?.enabled === false
+      ? { total: 0, byKind: {}, oldestAgeMs: 0, overdueCount: 0, escalated: false, items: [] }
+      : pendingDigest(db, {
+          now,
+          staleAfterHours: cfg.reminders?.staleAfterHours ?? 48,
+          escalateAfterDays: cfg.reminders?.escalateAfterDays ?? 7,
+        });
   const memories = db
     .all(
-      `SELECT id, project_id, kind, title, body, tags, evidence, status, confidence, hits, heat, pinned, updated_at
+      `SELECT id, project_id, kind, title, body, tags, evidence, status, confidence, hits, heat, pinned, updated_at, meta_json
          FROM memory WHERE status IN ('active','stale')
         ORDER BY heat DESC, updated_at DESC LIMIT 50`,
     )
@@ -168,6 +242,7 @@ export function panelState({ db, cfg, engine, clock = () => Date.now(), env = pr
       hits: Number(row.hits ?? 0),
       pinned: Boolean(row.pinned),
       updatedAt: row.updated_at ?? null,
+      volatility: volatilitySummary(row, cfg, now),
     }));
   const recentAudit = db
     .all('SELECT id, at, actor, action, target_kind, target_id, project_id, decision, note FROM audit ORDER BY at DESC LIMIT 25')
@@ -185,7 +260,7 @@ export function panelState({ db, cfg, engine, clock = () => Date.now(), env = pr
   const applied = db.get("SELECT COUNT(*) AS n FROM proposal WHERE status = 'applied'");
   return {
     ok: true,
-    plugin: { name: 'dsh-evolve-ultimate', version: '0.2.0' },
+    plugin: { name: 'dsh-evolve-ultimate', version: '2.0.0' },
     dataDir: engine?.dataDir ?? null,
     schemaVersion: db.get('SELECT v FROM schema_meta WHERE k = ?', 'schema_version')?.v ?? null,
     tokenizer: engine?.tokenizer ? { kind: engine.tokenizer.kind, reason: engine.tokenizer.reason } : null,
@@ -216,6 +291,17 @@ export function panelState({ db, cfg, engine, clock = () => Date.now(), env = pr
     proposals,
     skills,
     nativeSkills,
+    nativeAudit,
+    quarantined: quarantined.map((entry) => ({
+      name: entry.name,
+      dirName: entry.dirName,
+      origin: entry.origin ?? null,
+      originalPath: entry.originalPath,
+      quarantinePath: entry.quarantinePath,
+      quarantinedAt: entry.quarantinedAt,
+      proposalId: entry.proposalId ?? null,
+    })),
+    reminders,
     memories,
     audit: recentAudit,
     config: flattenConfig(cfg),
@@ -246,6 +332,7 @@ export function runPanelAction({ db, cfg, engine, tokenizer, clock = () => Date.
   const now = clock();
   const deps = {
     tokenizer,
+    dataDir: engine?.dataDir ?? null,
     invalidate: () => {
       engine?.bumpWrite?.();
       engine?.invalidate?.();
@@ -264,7 +351,7 @@ export function runPanelAction({ db, cfg, engine, tokenizer, clock = () => Date.
     if (action === 'rollback-proposal') {
       const id = input.id ?? (input.index != null ? resolveAppliedIndex(db, input.index) : null);
       if (!id) return { ok: false, error: '没有可撤销的已应用提案' };
-      const result = rollbackProposal(db, cfg, id, { actor: 'user', now, tokenizer });
+      const result = rollbackProposal(db, cfg, id, { actor: 'user', now, tokenizer, dataDir: engine?.dataDir ?? null });
       return { ok: true, state: panelState({ db, cfg, engine, clock, env, home }), rolledBack: result?.applied ?? null };
     }
     if (action === 'scheduler-pause') {
@@ -323,7 +410,7 @@ export function runPanelAction({ db, cfg, engine, tokenizer, clock = () => Date.
         params.push(pat, pat, pat);
       }
       const rows = db.all(
-        `SELECT id, project_id, kind, title, body, tags, evidence, status, confidence, hits, heat, pinned, updated_at
+        `SELECT id, project_id, kind, title, body, tags, evidence, status, confidence, hits, heat, pinned, updated_at, meta_json
            FROM memory WHERE ${where.join(' AND ')}
           ORDER BY pinned DESC, heat DESC, updated_at DESC LIMIT 80`,
         ...params,
@@ -343,8 +430,21 @@ export function runPanelAction({ db, cfg, engine, tokenizer, clock = () => Date.
           hits: Number(row.hits ?? 0),
           pinned: Boolean(row.pinned),
           updatedAt: row.updated_at ?? null,
+          volatility: volatilitySummary(row, cfg, now),
         })),
       };
+    }
+    if (action === 'set-memory-volatility') {
+      if (!input.id) return { ok: false, error: '缺少记忆 id' };
+      const tier = input.tier === 'off' ? null : input.tier;
+      if (tier !== null && tier !== 'short' && tier !== 'medium') {
+        return { ok: false, error: `未知易过期档位：${String(input.tier)}（可用 short / medium / off）` };
+      }
+      const updated = setMemoryVolatility(db, String(input.id), tier, { now, cfg });
+      if (!updated) return { ok: false, error: '记忆不存在' };
+      audit(db, { at: now, actor: 'user', action: 'memory.volatility-set', targetKind: 'memory', targetId: updated.id, projectId: updated.project_id, decision: 'applied', note: `tier=${tier ?? 'off'} (manual)`, meta: { tier } });
+      engine?.bumpWrite?.();
+      return { ok: true, state: panelState({ db, cfg, engine, clock, env, home }) };
     }
     if (action === 'delete-memory') {
       if (cfg.security?.physicalDelete !== 'explicit') {
@@ -505,10 +605,120 @@ export function runPanelAction({ db, cfg, engine, tokenizer, clock = () => Date.
       engine?.invalidate?.();
       return { ok: true, state: panelState({ db, cfg, engine, clock, env, home }), resolved };
     }
+    if (action === 'retire-native-skill') {
+      if (cfg.nativeSkills?.enabled === false) {
+        return { ok: false, error: 'DSH 技能发现已关闭' };
+      }
+      if (!deps.dataDir) return { ok: false, error: '缺少 dataDir，无法确定隔离区位置' };
+      if (!input.name && !input.path) return { ok: false, error: '缺少要退役的技能' };
+      const found = scanNativeSkills({ env, home, cfg, now }).skills.find(
+        (item) => item.name === String(input.name ?? '') || item.sourcePath === String(input.path ?? ''),
+      );
+      if (!found) return { ok: false, error: '没有找到该 DSH 技能（可能已被移除）' };
+      const confirm = String(input.confirm ?? '');
+      if (confirm !== found.dirName && confirm !== found.name) {
+        return { ok: false, error: `高风险操作：请输入技能目录名 ${found.dirName} 以确认隔离退役` };
+      }
+      const created = createProposal(
+        db,
+        cfg,
+        {
+          kind: 'native_skill_retire',
+          origin: 'panel',
+          confidence: 1,
+          payload: {
+            name: found.name,
+            dirName: found.dirName,
+            origin: found.origin,
+            sourcePath: found.sourcePath,
+            reason: 'settings page: typed confirmation hard retire',
+          },
+          now,
+        },
+        deps,
+      );
+      if (!created.ok) {
+        return { ok: false, error: `退役被拦截：${(created.reasons ?? []).map((hit) => hit.id ?? hit).join(', ') || '未知原因'}` };
+      }
+      if (created.path !== 'ask') {
+        return { ok: false, error: '高风险退役未进入人工确认，已拒绝执行' };
+      }
+      const approved = approveProposal(
+        db,
+        cfg,
+        created.proposal.id,
+        { actor: 'user', note: 'settings page: typed confirmation hard retire', now },
+        deps,
+      );
+      return {
+        ok: true,
+        state: panelState({ db, cfg, engine, clock, env, home }),
+        retired: approved?.applied ?? null,
+      };
+    }
+    if (action === 'restore-native-skill') {
+      if (!deps.dataDir) return { ok: false, error: '缺少 dataDir，无法确定隔离区位置' };
+      if (!input.name) return { ok: false, error: '缺少要恢复的技能名' };
+      const restored = restoreNativeSkill({ dataDir: deps.dataDir, name: String(input.name), now });
+      if (!restored.ok) {
+        if (restored.conflict === 'resurrected-conflict') {
+          return { ok: false, error: `resurrected-conflict：${restored.originalPath} 已被 DSH 重新放回，拒绝覆盖`, conflict: 'resurrected-conflict' };
+        }
+        return { ok: false, error: restored.error ?? '恢复失败' };
+      }
+      audit(db, { at: now, actor: 'user', action: 'native-skill.restored', targetKind: 'native-skill', targetId: restored.name, decision: 'applied', note: 'settings page' });
+      engine?.invalidate?.();
+      return { ok: true, state: panelState({ db, cfg, engine, clock, env, home }), restored };
+    }
+    if (action === 'run-skill-audit') {
+      const updates = proposeSkillUpdates({ db, cfg, now }, {});
+      const reviews = proposeSkillReviews({ db, cfg, now }, { skipSkills: new Set(updates.map((entry) => entry.skill)) });
+      const nativeReviews = cfg.nativeSkills?.enabled === false
+        ? []
+        : proposeNativeSkillReviews({ db, cfg, now, env, home, dataDir: deps.dataDir });
+      const nativeFindings = cfg.nativeSkills?.enabled === false
+        ? []
+        : auditNativeSkills({ db, env, home, cfg, now, dataDir: deps.dataDir });
+      return {
+        ok: true,
+        state: panelState({ db, cfg, engine, clock, env, home }),
+        auditRun: {
+          reviews: reviews.length,
+          updates: updates.length,
+          nativeReviews: nativeReviews.length,
+          nativeFindings: nativeFindings.filter((entry) => entry.reasons.length > 0).length,
+        },
+      };
+    }
     return { ok: false, error: `未知操作：${action || '(空)'}` };
   } catch (error) {
     return { ok: false, error: String(error?.message ?? error) };
   }
+}
+
+/**
+ * Async entry for actions that do I/O. Only `aux-test` is async today; every
+ * other action delegates to the synchronous `runPanelAction` unchanged. The
+ * test runs against the saved config merged with any unsaved panel values
+ * (`body.values`), so the user can verify an endpoint before saving it.
+ */
+export async function runPanelActionAsync({ db, cfg, engine, tokenizer, clock = () => Date.now(), env = process.env, home = os.homedir(), body }) {
+  const input = body && typeof body === 'object' ? body : {};
+  if (String(input.action ?? '') !== 'aux-test') {
+    return runPanelAction({ db, cfg, engine, tokenizer, clock, env, home, body });
+  }
+  let testCfg = cfg;
+  if (input.values && typeof input.values === 'object') {
+    const patch = sanitizeConfigPatch(input.values);
+    if (patch) testCfg = normalizeConfig(deepMergeConfig(cfg, patch));
+  }
+  const auxTest = await testAuxConnection({ cfg: testCfg, env });
+  return {
+    ok: auxTest.ok,
+    auxTest,
+    state: panelState({ db, cfg, engine, clock, env, home }),
+    ...(auxTest.ok ? {} : { error: auxTest.error }),
+  };
 }
 
 function deepMergeConfig(current, patch) {
@@ -613,7 +823,7 @@ export function installPanelRoutes({ ctx, engine, service, log = () => {} }) {
       const body = await readJsonBody(req);
       if (!body) return sendJson(res, 400, { ok: false, error: '请求体不是合法 JSON' });
       try {
-        const result = runPanelAction({ db, cfg, engine, tokenizer, body });
+        const result = await runPanelActionAsync({ db, cfg, engine, tokenizer, body });
         return sendJson(res, result.ok ? 200 : 400, result);
       } catch (error) {
         log('warn', 'panel action failed', error);

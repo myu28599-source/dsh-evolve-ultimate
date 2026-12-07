@@ -1,5 +1,39 @@
 # 增量交付记录
 
+## 增量 5（v2.0.0 易过期记忆复核，2026-12-08）
+
+本增量与 v0.2.1 / v0.3.0 / v0.4.0 累积栈一并作为重大版本 **2.0.0** 发布（`package.json` 与面板 `plugin.version` 同步为 `2.0.0`）。
+
+- **确定性分类器**：新增 `src/volatility.js` 的 `classifyVolatility`（纯函数、零模型调用）——`env` 默认 medium、`procedure` 引用外部工具信号 medium、`pitfall` 仅版本信号时 medium；内容信号 `version` / `price` / `superlative` / `model-name` 任一命中 → short，`date` / `url` / `temporal` → medium；tags 含 `volatile` 至少 medium，含 `permanent` / `stable` 强制 null。标签存 `meta_json.volatility`（`tier/reasons/classifiedAt/reviewAfter/lastVerifiedAt/manual`），不改 db DDL。
+- **写入与更新打标**：`remember()` 新写入时自动分类（`input.meta.volatility` 显式指定含 null 均尊重并标 `manual`，重复/近重复返回路径不重算）；`updateMemory()` 内容变更时重分类并重启复核时钟、清 `lastVerifiedAt`，`manual` 标记不覆盖。导出 `readVolatility` / `setMemoryVolatility` / `writeVolatilityMeta` / `tierDays` 供 panel 与 proposal 共用。
+- **到期复核提案**：新提案类型 `memory_review`（RISK low，guard `ALLOWED_KINDS` 同步）。`reflect.js` 的 `proposeVolatileReviews` 接入 `memory_maintenance` handler（lifecycle 之后）：先 `backfillVolatileTags` 给未打标的超龄旧记忆补标（`reviewAfter` 按 `updated_at + 档期` 锚定、即刻到期，每轮上限 10），再对到期记忆逐条提复核（每轮上限 10；防重复只查 pending/approved，已 applied 的旧复核不挡下一周期）。apply = 确认仍有效（`lastVerifiedAt=now`、`reviewAfter` 续期，正文与状态不动，旧值存 `_applied.previousVolatility`），revert 还原旧时间戳。**取舍**：reject 语义为「已过时」，但 reject 只关提案不自动归档（不改 reject 通用逻辑），README 与面板文案已写明拒绝后请手动归档/更新。`summarize()` 对该类型输出「复核易过期记忆「标题」（档位，已到期）」，天然进 `numberedQueue` → reminders digest 与 dock 收件箱。
+- **注入核对提示**：`budget.js` 的条目新增 `note` 字段，`renderEntry` 把 note 渲染在（可能被截断的）正文之后，预算度量包含 note；`inject.js` 对已到期未复核的易过期记忆附 `VOLATILE_DUE_NOTE`（⚠ 可能已过时，使用前先核对），未到期不标记。只改注入副本，不写库。
+- **配置与面板**：新增 `volatility {enabled:true, shortDays:30, mediumDays:90}`（normalize 清洗为正整数；`enabled=false` 时不打标、不提复核，已有标签保留）。`panelState` 与 `search-memories` 的记忆条目新增 `volatility {tier, days, reviewAfter, due, manual}`；新动作 `set-memory-volatility`（`short|medium|off`，写审计行 `memory.volatility-set`）；`CONFIG_RULES` 与设置页新增三键/三字段；记忆行显示「易过期·N天」/「待复核」徽章并有轮换标记按钮（短期→中期→关闭）。
+- **测试**：新增 `test/unit/volatility.test.js` 7 项（分类档位与人工 tags、remember 落标与 manual 尊重、updateMemory 重分类与 manual 保护、到期复核 apply 续期/rollback 还原 + digest 摘要、兜底补标、注入提示仅标记到期项）；全套 224 项：223 通过 / 0 失败 / 1 跳过（可选 jieba），`npm run check` 通过。
+
+## 增量 4（v0.4.0 技能审计 + 官方技能硬退役 + 会话页待批收件箱，2026-12-08）
+
+- **统一技能审计**：`src/skills.js` 的 `auditSkills` 新增健康分（100 起按信号扣分）与跨技能内容重叠检测（行集合 Jaccard ≥ 0.7 → `duplicate-of:<name>`，每对只报一次）；新增 `src/skill-audit.js` 审 DSH 官方技能——内容 sha1 快照存 kv（`native-audit:<name>`），产出 `missing-version` / `missing-when-to-use` / `stale-content`（`skillAudit.nativeStaleDays`，默认 180）/ `changed-since-last-audit` / `import-diverged` / `resurrected` 及 update/retire/watch 建议。
+- **生命周期提案**：`proposeSkillReviews` 分级（退役信号 + 分数 ≤ 50 → `archived`，其余 `stale`；置顶跳过）；新增确定性修订路径——仍在被调用但含重复步骤/重叠信号的技能生成 `skill_update` 草案（删重复行、补 whenToUse，不依赖 aux 模型），同轮不再重复提 review；官方技能生成 `native_skill_review`（medium，apply 只写 kv `native-review:<name>` + 审计行，revert 清除）。scheduler 的 `skill_audit` handler 一轮覆盖三类提案。
+- **官方技能硬退役**：新增 `src/native-retire.js` 与提案类型 `native_skill_retire`（high）。批准后整个技能目录 `rename` 到 `<dataDir>/quarantine/native-skills/<dir>-<时间戳>/` 并写 `manifest.json`；隔离前校验目录必须直属 `nativeSkillRoots` 允许根且目录名非隐藏/无分隔符；回滚（rollback）与面板 `restore-native-skill` 均可恢复，原路径已被 DSH 放回时报 `resurrected-conflict` 拒绝覆盖。`approveProposal`/`rollbackProposal` 的 deps 新增 `dataDir` 透传（panel / tools / command 三处调用点已补），缺 dataDir 时 apply 直接失败不静默。面板动作 `retire-native-skill` 沿用 typed-confirmation 高风险范式（confirm 须等于目录名或技能名），另有 `run-skill-audit` 手动触发。
+- **待批提醒与 dock 收件箱**：新增 `src/reminders.js` 的 `pendingDigest`（total/byKind/最老等待/超时数/是否升级，阈值来自 `reminders.staleAfterHours` 48h、`escalateAfterDays` 7d）；`panelState` 新增 `reminders`、`nativeAudit`、`quarantined` 字段，官方技能摘要带 score/reasons；版本字段升 `0.4.0`。`client.js` 的 EvolveDock 重写为收件箱：无待批时只剩一行小条（Evolve +「命令」，点开才是原 chips），有待批自动展开审批卡（最多 5 条，批准/拒绝直调 action 接口，高危两段确认），手动收起后有新提案或升级时自动重展开；按 `reminders.dockPollSeconds`（默认 60s）轮询 + focus 刷新，fetch 失败保留上次状态。首次快照到达前保留旧 chips 行，避免审批入口闪烁（既有 client 测试契约不变）。
+- **配置**：新增 `reminders {enabled, staleAfterHours, escalateAfterDays, dockPollSeconds}` 与 `skillAudit {nativeStaleDays, retireGraceDays}`（normalize 有下限清洗），面板白名单与设置页字段同步。`native-skills.js` 文件头注释已如实改写：扫描仍只读，写入只发生在高风险提案批准后的隔离动作。
+- **测试**：新增 `test/unit/skill-audit.test.js` 10 项（健康分/duplicate-of、官方 stale/changed/import-diverged、隔离→恢复全链路、复活冲突、根外路径拒绝、digest、retire 提案 apply/rollback、review 提案 apply/revert）；全套 217 项：216 通过 / 0 失败 / 1 跳过（可选 jieba），`npm run check` 通过。
+
+## 增量 3（v0.3.0 自定义辅助模型 API，2026-12-08）
+
+- **新功能**：设置面板可把负责技能/记忆沉淀的辅助模型（auxModel）切换为用户自备的 OpenAI 兼容 API。新增 `src/aux-openai.js`：实现与宿主 stream 相同的 chunk 协议（非流式 `/chat/completions`、usage 映射、429 Retry-After、超时中止、错误脱敏），沉淀/踩坑总结/精排三处调用面零改动；限流与失败降级复用既有策略。
+- **配置**：`auxModel` 新增 `transport`（`host` 默认 / `openai`）、`apiBase`、`apiKey`、`apiKeyEnv`；Key 解析顺序为面板 Key → 环境变量（默认 `EVOLVE_AUX_API_KEY`）。账本中直连调用记为 provider `openai-compatible`。
+- **面板**：白名单新增四键；`apiKey` 为 secret——快照只下发掩码（`••••` + 末 4 位），掩码回传视为未修改不会覆盖真 Key；新增 `aux-test` action（支持用未保存的面板值测试）与设置页「测试自定义 API 连接」按钮。
+- **隐私口径**：默认仍零外呼；仅当用户主动启用自定义 API 时，沉淀样本会发送到其配置的地址，README 与面板 hint 均已明示。
+- **测试**：新增 `test/unit/aux-openai.test.js` 8 项（请求形状/Key 不入 body、usage 映射、429、掩码、aux-test、引擎选路）；全套 207 项：206 通过 / 0 失败 / 1 跳过（可选 jieba）。
+
+## 增量 2（v0.2.1 修复版，2026-12-08）
+
+- **跨平台路径修复**：`src/native-skills.js` 的 `expandPath` 中 `~` 分支此前直接返回 `path.join(home, …)` 而未像普通分支一样 `path.resolve`；当 home 在当前平台不是绝对路径（如 POSIX 上出现 Windows 风格 `C:/home`）时，extra 根目录会是相对路径，与其他根不一致。现统一 resolve，`test/unit/native-skills.test.js` 在 Linux 上全过（此前 1 项失败）。
+- **Node 下限对齐**：插件声明的 `engines.node` 由 `>=22.19.0` 提升为 `>=24.9.0`，与已验证宿主 DSH `0.2.2-rc.5` 的实际要求（`@deepseek-ai/dsh` engines `>=24.9.0`）一致；README / README.en 的 Node 徽章同步。
+- **版本**：`0.2.0` → `0.2.1`（package.json 与双语 README 同步）。
+
 ## 增量 1（I0–I4 + 复盘/调度器，2026-11-27）
 
 ### 变更清单

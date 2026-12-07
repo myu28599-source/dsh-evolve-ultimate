@@ -8,12 +8,12 @@
 
 ### 让 Agent 记住走过的路，也长出自己的技能
 
-![DSH](https://img.shields.io/badge/DSH-0.2.2--rc.5%20verified-4E9BF1) ![Tests](https://img.shields.io/badge/tests-199%20suite-brightgreen) ![Node](https://img.shields.io/badge/node-%3E%3D22.19-brightgreen) ![License](https://img.shields.io/badge/license-MIT-yellow.svg) ![Telemetry](https://img.shields.io/badge/telemetry-none-blue)
+![DSH](https://img.shields.io/badge/DSH-0.2.2--rc.5%20verified-4E9BF1) ![Tests](https://img.shields.io/badge/tests-224%20suite-brightgreen) ![Node](https://img.shields.io/badge/node-%3E%3D24.9-brightgreen) ![License](https://img.shields.io/badge/license-MIT-yellow.svg) ![Telemetry](https://img.shields.io/badge/telemetry-none-blue)
 
-**长期记忆 · 技能自沉淀 · 轨迹统计 · 分级审批 · 全程审计 · 随时回滚（v0.2.0）**
+**长期记忆 · 技能自沉淀 · 轨迹统计 · 分级审批 · 全程审计 · 随时回滚（v2.0.0）**
 
-> **当前版本 `0.2.0`** · 已在 **DSH `0.2.2-rc.5`** 真机验证（2026-11-27）· 兼容 `>= 0.2.1-rc.2 < 0.3.0`。
-> **199 项测试（unit 163 / integration 29 / scenario 7）**：全套通过（未安装可选 `@node-rs/jieba` 时跳过 1 项 jieba 专项测试）。
+> **当前版本 `2.0.0`** · 已在 **DSH `0.2.2-rc.5`** 真机验证（2026-11-27）· 兼容 `>= 0.2.1-rc.2 < 0.3.0`。
+> **224 项测试（unit 188 / integration 29 / scenario 7）**：全套通过（未安装可选 `@node-rs/jieba` 时跳过 1 项 jieba 专项测试）。
 
 📖 **[完整设计说明](docs/ARCHITECTURE.md)** —— 数据模型 / 事件钩子 / 配置全表 / 失败降级 / 实现状态。
 🧪 **[实效实测](docs/EFFICACY.md)** —— 不用测试桩直驱真实引擎：改述查询 12/12 top1、注入预算、自动沉淀/回滚全链路、生产库证据（脱敏）。
@@ -53,7 +53,7 @@
 ```powershell
 git clone https://github.com/myu28599-source/dsh-evolve-ultimate.git
 cd dsh-evolve-ultimate
-npm test        # 199 项测试；install 只需要可选依赖 @node-rs/jieba
+npm test        # 224 项测试；install 只需要可选依赖 @node-rs/jieba
 ```
 
 > 上面三条**不需要模型凭据、不需要联网**。然后在 DSH：**Plugins → Add plugin → 选择 `dsh-evolve-ultimate` 目录**，重启一次 DSH 即可；默认配置可用，`cordis.patch.yml` 里的键都是可选项。
@@ -91,7 +91,24 @@ npm test        # 199 项测试；install 只需要可选依赖 @node-rs/jieba
 - **🚦 分级门禁**——控制面引用 / 指令劫持 / 凭据泄漏 / 内联远程执行，写入前扫描命中即拦；高危变更永远人工确认。
 - **⏰ 双保险兜底**——会话结束立即复盘；另有独立的 45 分钟低频调度器扫未复盘会话（支持从 `sessionQuery` 回填历史轨迹）、积压提案、记忆衰减、技能体检，队列落盘、幂等、可暂停。
 - **🖥️ 图形面板**——**设置 → Evolve** 一块面板管完队列、技能、记忆、同步冲突、审计日志、参数；保存写回 `cordis.patch.yml` 并自动重启一次。
-- **📊 可复现验证**——199 项测试（`npm test`）+ 真实 Electron 宿主运行时的安装产物链路（`spike/verify-installed-host.mjs`）。
+- **📊 可复现验证**——224 项测试（`npm test`）+ 真实 Electron 宿主运行时的安装产物链路（`spike/verify-installed-host.mjs`）。
+
+## 🩺 技能审计、硬退役与会话页待批收件箱（v0.4.0 新增）
+
+- **统一审计**——巡逻的 `skill_audit` 现在同时审自沉淀技能与 DSH 官方技能：每项产出 0-100 健康分与原因（低成功率、长期未用、重复步骤、跨技能内容重叠 `duplicate-of`；官方技能另有缺版本/缺触发条件、内容长期未变 `stale-content`、官方已更新 `changed-since-last-audit`、导入副本已分叉 `import-diverged`）。官方技能的内容哈希会快照进数据库，变化与长期不变都可检出。
+- **分级处置**——审计结论只走提案：还在被用但内容坏了的自技能生成确定性修订草案（`skill_update`，去重步骤+补触发条件，不依赖模型）；退役信号强且分数低的进 `archived`，其余先标 `stale` 观察；置顶技能永不被提退役。官方技能先走 `native_skill_review` 记录处置意见（update / retire / watch），不直接动文件。
+- **官方技能硬退役**——`native_skill_retire`（高危提案）批准后，官方技能的**整个目录**被移到 `<dataDir>/quarantine/native-skills/` 隔离区并写 `manifest.json`，不删除、可从设置页一键恢复；隔离前会校验路径必须落在官方技能根目录内。注意：DSH 升级可能把官方技能文件重新放回——审计会把这种情况检出为 `resurrected`，且恢复时拒绝覆盖新文件（`resurrected-conflict`），先由你决定保留哪份。
+- **会话页待批收件箱**——不用再去设置页翻队列：会话输入框下方的 dock 平时只占一行小条（Evolve +「命令」），有待批提案时自动展开成审批卡（类型/风险/等待时长 + 批准/拒绝按钮，高危需二次确认），批完自动收起；dock 每 `reminders.dockPollSeconds` 秒（默认 60）轮询一次，巡逻在会话中途产生的新提案也会自己冒出来。待批摘要（总数/超时数/是否升级）同时出现在设置页快照的 `reminders` 字段。
+
+## ⏳ 易过期记忆：打标、复核与注入核对提示（v2.0.0 新增）
+
+有些记忆会腐烂：版本号会变、价格会动、「最好用的 X」下个月就换人。v2.0.0 给这类记忆加了一套**纯确定性、零模型调用**的保质期机制（`src/volatility.js`）：
+
+- **写入即打标**——分类器按记忆类型与内容信号判定：`env` 类默认中期；正文命中版本号 / 价格 / 最高级推荐 / 模型名 → 短期（默认 30 天复核）；只命中日期 / 链接 / 时效词 → 中期（默认 90 天）；你的偏好、决策等内部约定无信号则不打标。标签含 `volatile` 可强制打标，含 `permanent` / `stable` 强制不打标。判定结果（档位、命中原因、复核截止）存在记忆的 `meta_json` 里，不新增表结构。
+- **到期进待批队列**——巡逻（`memory_maintenance`）发现复核截止已过的记忆，生成低危 `memory_review` 提案，自动出现在会话页 dock 收件箱和设置页队列里。**批准 = 这条仍有效**：只续期复核时钟并记录核对时间，不动正文与状态；**拒绝 = 你判定它已过时**——拒绝本身只关闭提案，请顺手在设置页把那条记忆归档（或更新它，更新后会自动重新分类并重启时钟）。回滚已批准的复核会还原续期前的时间戳。
+- **注入时提醒核对**——已到期未复核的易过期记忆被注入会话时，正文后会附「（⚠ 此记忆可能已过时，使用前先核对）」（附在注入副本上，不改库里正文，且渲染在截断之后不会被预算切掉）；未到期的不加标记，不制造噪音。
+- **老库兜底补标**——升级前写入、从未打标的旧记忆，巡逻会按年龄补标：引用外部实体且已超龄的会立刻到期并提复核，每轮最多补 10 条，不会一次性淹没队列。
+- **人工覆盖优先**——设置页记忆行有「标易过期」按钮，可在短期 / 中期 / 关闭间轮换；人工标记（`manual`）不会被内容更新时的自动重分类覆盖。整套机制可用 `volatility.enabled` 关闭（已打的标保留），周期由 `volatility.shortDays` / `volatility.mediumDays` 调整。
 
 ## 🗺️ 插件全景
 
@@ -151,9 +168,9 @@ DeepSeek Harness (cordis)
 
 默认 `[2, 6]` 表示低峰时段允许跑重型巡检；窗口外调度器照常 tick，只是 `allowHeavy = false`，重型任务延后。`forced`（例如 `/evolve scheduler run`）会绕过窗口限制。`idle_only`、`misfire_grace_minutes` 是另外两道独立闸。
 
-### 4. `spike/` 里有 `fetch`，但运行时没有
+### 4. 默认零外呼；唯一的出口是你亲手打开的辅助模型 API
 
-`spike/probe-aux-live.mjs` 是人工调试用的真实 provider 探针，从环境变量读 key；`package.json` 的 `files` 不含 `spike/`，插件运行时不会加载它。判断「无外呼」应 grep `src/` 与 `index.js`，而不是整个仓库。
+插件默认不发任何网络请求：沉淀与精读默认走 DSH 宿主已配置的模型。自 v0.3.0 起，设置面板可把辅助模型切换为「自定义 API（OpenAI 兼容）」（`auxModel.transport: 'openai'`），此时 `src/aux-openai.js` 会把沉淀用的会话样本发送到**你自己填写的地址**——这是运行时唯一的对外通道，且必须由你主动启用并提供 Key（面板填写或环境变量）才存在。除此之外，`spike/probe-aux-live.mjs` 是人工调试用的真实 provider 探针（不在 `package.json` 的 `files` 里，运行时不会加载）。判断「无外呼」应 grep `src/` 与 `index.js`，而不是整个仓库。
 
 ## 🧰 工具面（13 个 `evolve_*`）
 

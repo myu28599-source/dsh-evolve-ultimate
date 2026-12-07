@@ -12,9 +12,11 @@
  * because quality is a property of the payload, not of the trigger.
  */
 import { createProposal } from './proposal.js';
+import { proposeNativeSkillReviews, proposeSkillUpdates } from './skill-audit.js';
 import { consumeSignal, hotSignals } from './signals.js';
 import { auditSkills, getSkill, SKILL_NAME_RE } from './skills.js';
 import { lifecyclePass, listMemories, markConflict, similarity } from './memory.js';
+import { backfillVolatileTags, dueVolatileMemories, readVolatility } from './volatility.js';
 import { pruneLedger } from './ledger.js';
 import { fingerprint } from './text.js';
 import { newId } from './ids.js';
@@ -403,12 +405,60 @@ export function proposeMerges({ db, cfg, tokenizer, now = Date.now() }, { projec
   return merges;
 }
 
+/**
+ * Volatile-memory reviews: backfill tags onto legacy rows first, then ask
+ * the user to re-verify each tagged memory whose review deadline passed.
+ * Approving a memory_review proposal means "still valid" (it renews the
+ * clock); the proposal itself never edits content.
+ */
+export function proposeVolatileReviews({ db, cfg, now = Date.now() }, { projectId = null, limit = 10 } = {}) {
+  if (cfg.volatility?.enabled === false) return [];
+  backfillVolatileTags(db, cfg, { now, projectId, limit });
+  const proposals = [];
+  for (const row of dueVolatileMemories(db, { now, projectId })) {
+    if (proposals.length >= limit) break;
+    // Only pending/approved block a fresh review — an applied review from a
+    // previous cycle must not suppress the next cycle's proposal.
+    const open = db.get(
+      `SELECT id FROM proposal WHERE kind = 'memory_review' AND status IN ('pending','approved') AND payload_json LIKE ? LIMIT 1`,
+      `%${row.id}%`,
+    );
+    if (open) continue;
+    const vol = readVolatility(row);
+    const created = createProposal(
+      db,
+      cfg,
+      {
+        kind: 'memory_review',
+        projectId: projectId ?? row.project_id ?? null,
+        origin: 'patrol',
+        confidence: 0.7,
+        evidence: [{ quote: row.title, reasons: vol?.reasons ?? [] }],
+        payload: { id: row.id, title: row.title, tier: vol?.tier ?? null, reasons: vol?.reasons ?? [] },
+        now,
+      },
+      {},
+    );
+    if (created.ok) proposals.push({ proposalId: created.proposal.id, memory: row.id, tier: vol?.tier ?? null });
+  }
+  return proposals;
+}
+
 /** Turn skill-health findings into review proposals (never silent rewrites). */
-export function proposeSkillReviews({ db, cfg, now = Date.now() }, { projectId = null } = {}) {
+export function proposeSkillReviews({ db, cfg, now = Date.now() }, { projectId = null, skipSkills = new Set() } = {}) {
   const findings = auditSkills(db, cfg, { projectId, now });
   const proposals = [];
   for (const finding of findings) {
+    if (finding.pinned) continue; // pinned skills are never proposed for retire/watch
+    if (skipSkills.has(finding.skill)) continue; // an update draft already covers this skill
     if (hasOpenProposal(db, 'skill_review', finding.skill)) continue;
+    // Retirement grading: a retire signal (low success, or unused past the
+    // archive threshold) only archives when the health score is also low;
+    // everything else is demoted to stale (watch) first.
+    const retireSignal = finding.reasons.some(
+      (reason) => reason.startsWith('low-success') || reason.startsWith('unused-for-long'),
+    );
+    const status = retireSignal && finding.score <= 50 ? 'archived' : 'stale';
     const created = createProposal(
       db,
       cfg,
@@ -421,7 +471,8 @@ export function proposeSkillReviews({ db, cfg, now = Date.now() }, { projectId =
         payload: {
           name: finding.skill,
           reasons: finding.reasons,
-          status: finding.reasons.some((reason) => reason.startsWith('low-success')) ? 'archived' : 'stale',
+          score: finding.score,
+          status,
           note: 'flagged by skill audit',
         },
       },
@@ -437,7 +488,7 @@ export function proposeSkillReviews({ db, cfg, now = Date.now() }, { projectId =
  * scheduler turns into a backoff, so a rate-limited provider suspends work
  * instead of blocking.
  */
-export function createHandlers({ db, cfg, tokenizer, clock = () => Date.now(), aux = null, reflectFn = null, backfillSession = null }) {
+export function createHandlers({ db, cfg, tokenizer, clock = () => Date.now(), aux = null, reflectFn = null, backfillSession = null, env = process.env, home = undefined, dataDir = null }) {
   return {
     async reflect_session(task, context) {
       const now = context?.now ?? clock();
@@ -500,13 +551,29 @@ export function createHandlers({ db, cfg, tokenizer, clock = () => Date.now(), a
       const projectId = task.project_id ?? task.target;
       const lifecycle = lifecyclePass(db, cfg, { projectId, now });
       const merges = cfg.patrol.dedupe ? proposeMerges({ db, cfg, tokenizer, now }, { projectId }) : [];
+      const volatileReviews = cfg.volatility?.enabled === false ? [] : proposeVolatileReviews({ db, cfg, now }, { projectId });
       const pruned = pruneLedger(db, cfg, { now });
-      return { ok: true, result: { lifecycle, merges: merges.length, prunedLedgerRows: pruned } };
+      return { ok: true, result: { lifecycle, merges: merges.length, volatileReviews: volatileReviews.length, prunedLedgerRows: pruned } };
     },
     async skill_audit(task, context) {
       const now = context?.now ?? clock();
-      const reviews = cfg.patrol.skillAudit ? proposeSkillReviews({ db, cfg, now }, {}) : [];
-      return { ok: true, result: { reviews: reviews.length, findings: reviews } };
+      if (!cfg.patrol.skillAudit) return { ok: true, result: { reviews: 0, updates: 0, nativeReviews: 0, findings: [] } };
+      // Update drafts first: a skill with a repair proposal is not also
+      // proposed for retire/watch in the same pass.
+      const updates = proposeSkillUpdates({ db, cfg, now }, {});
+      const reviews = proposeSkillReviews({ db, cfg, now }, { skipSkills: new Set(updates.map((entry) => entry.skill)) });
+      const nativeReviews = cfg.nativeSkills?.enabled === false
+        ? []
+        : proposeNativeSkillReviews({ db, cfg, now, env, home, dataDir });
+      return {
+        ok: true,
+        result: {
+          reviews: reviews.length,
+          updates: updates.length,
+          nativeReviews: nativeReviews.length,
+          findings: [...reviews, ...updates, ...nativeReviews],
+        },
+      };
     },
   };
 }

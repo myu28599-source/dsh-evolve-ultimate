@@ -7,6 +7,9 @@
 import { packInjection } from './budget.js';
 import { recall } from './recall.js';
 import { listMemories } from './memory.js';
+import { readVolatility } from './volatility.js';
+
+export const VOLATILE_DUE_NOTE = '（⚠ 此记忆可能已过时，使用前先核对）';
 
 export const SECTION_NAME = 'evolve-memory';
 export const SECTION_ORDER = 45;
@@ -57,14 +60,21 @@ export function buildInjection(db, tokenizer, cfg, { projectId, query = '', now 
   }
   if (chosen.length === 0) return empty;
 
-  const entries = chosen.map((candidate) => ({
-    id: candidate.id,
-    kind: candidate.row.kind,
-    title: candidate.row.title,
-    body: candidate.row.body,
-    pinned: Boolean(candidate.pinned ?? candidate.row?.pinned),
-    score: candidate.score,
-  }));
+  const entries = chosen.map((candidate) => {
+    // Only overdue volatile memories carry the verify-first note; a tag
+    // that has not expired yet stays silent to keep the section noise-free.
+    const vol = readVolatility(candidate.row);
+    const due = Boolean(vol?.tier) && vol.reviewAfter != null && Number(vol.reviewAfter) <= now;
+    return {
+      id: candidate.id,
+      kind: candidate.row.kind,
+      title: candidate.row.title,
+      body: candidate.row.body,
+      note: due ? VOLATILE_DUE_NOTE : null,
+      pinned: Boolean(candidate.pinned ?? candidate.row?.pinned),
+      score: candidate.score,
+    };
+  });
   const packed = packInjection(entries, cfg);
   if (!packed.text) return { ...empty, candidates: result.candidates.length };
 

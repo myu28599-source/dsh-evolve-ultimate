@@ -40,7 +40,7 @@ const fail = (message) => ({ ok: false, error: message });
  * @param {()=>number} [deps.clock]
  */
 export function buildTools({ db, cfg, tokenizer, resolveProject, invalidateSkills = () => {}, noteSkillUsed = null, clock = () => Date.now(), scheduler = null, dataDir = null, syncDir = null, aux = null, approval = null }) {
-  const deps = { tokenizer, invalidate: invalidateSkills };
+  const deps = { tokenizer, invalidate: invalidateSkills, dataDir };
 
   /**
    * Every proposal on the 'ask' path (medium and high risk, per the configured
@@ -440,6 +440,7 @@ export function buildTools({ db, cfg, tokenizer, resolveProject, invalidateSkill
           now: clock(),
           tokenizer,
           invalidate: invalidateSkills,
+          dataDir,
         });
         return { ok: true, rolledBack: target.id, report: rolled.report };
       },

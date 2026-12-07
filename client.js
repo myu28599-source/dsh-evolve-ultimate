@@ -751,12 +751,31 @@ window.__ModuleLoader__.load({
                     h('span', { style: { color: T.text, fontSize: 12, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, row.title),
                     h('span', { style: { color: T.muted, fontSize: 11 } }, `命中 ${fmtNum(row.hits)} · ${fmtTime(row.updatedAt)}`),
                     row.pinned ? h(Badge, { color: T.warn }, '固定') : null,
+                    row.volatility
+                      ? row.volatility.due
+                        ? h(Badge, { color: T.error }, '待复核')
+                        : h(Badge, { color: T.warn }, `易过期·${row.volatility.days ?? (row.volatility.tier === 'short' ? 30 : 90)}天`)
+                      : null,
                   ),
                   h(
                     'div',
                     { style: { display: 'flex', gap: 6, flexShrink: 0 } },
                     h('button', { type: 'button', style: BTN, disabled: busy, onClick: () => setExpandedId(isExpanded ? null : row.id) }, isExpanded ? '收起' : '详情'),
                     h('button', { type: 'button', style: BTN, disabled: busy, onClick: () => refreshAfterMutation(act({ action: row.pinned ? 'unpin-memory' : 'pin-memory', id: row.id })) }, row.pinned ? '取消固定' : '固定'),
+                    h(
+                      'button',
+                      {
+                        type: 'button',
+                        style: BTN,
+                        disabled: busy,
+                        title: '易过期标记轮换：短期 → 中期 → 关闭（人工标记不会被自动分类覆盖）',
+                        onClick: () => {
+                          const nextTier = !row.volatility ? 'short' : row.volatility.tier === 'short' ? 'medium' : row.volatility.tier === 'medium' ? 'off' : 'short';
+                          refreshAfterMutation(act({ action: 'set-memory-volatility', id: row.id, tier: nextTier }));
+                        },
+                      },
+                      !row.volatility ? '标易过期' : row.volatility.tier === 'short' ? '易过期:短期' : row.volatility.tier === 'medium' ? '易过期:中期' : '易过期',
+                    ),
                     row.status === 'archived'
                       ? h('button', { type: 'button', style: { ...BTN, borderColor: T.ok, color: T.ok }, disabled: busy, onClick: () => refreshAfterMutation(act({ action: 'restore-memory', id: row.id })) }, '恢复')
                       : h('button', { type: 'button', style: BTN, disabled: busy, onClick: () => refreshAfterMutation(act({ action: 'archive-memory', id: row.id })) }, '归档'),
@@ -817,15 +836,28 @@ window.__ModuleLoader__.load({
       { path: 'inject.hardCapChars', label: '注入硬上限（字符）', type: 'number', min: 400, max: 20000 },
       { path: 'scheduler.enabled', label: '兜底调度器', type: 'switch' },
       { path: 'scheduler.interval_minutes', label: '巡检间隔（分钟）', type: 'number', min: 1, max: 1440 },
-      { path: 'auxModel.enabled', label: '语义精读', type: 'switch', hint: '只作用于 evolve_recall(deep=true)' },
+      { path: 'auxModel.enabled', label: '语义精读', type: 'switch', hint: '辅助模型总开关：同时作用于技能/记忆沉淀（技能草案、踩坑总结）与 evolve_recall(deep=true) 的精排' },
       { path: 'auxModel.provider', label: '精读 provider', type: 'text' },
       { path: 'auxModel.model', label: '精读模型', type: 'text' },
       { path: 'auxModel.rpm', label: '精读频控（RPM）', type: 'number', min: 1, max: 120 },
+      { path: 'auxModel.transport', label: '接入方式', type: 'select', options: [['host', 'DSH 宿主模型'], ['openai', '自定义 API（OpenAI 兼容）']] },
+      { path: 'auxModel.apiBase', label: 'API 地址', type: 'text', hint: '如 https://api.deepseek.com/v1；启用自定义 API 后，沉淀用的会话样本会发送到该地址' },
+      { path: 'auxModel.apiKey', label: 'API Key', type: 'password', hint: '保存在 DSH profile 配置中；留空/不改则保持原值' },
+      { path: 'auxModel.apiKeyEnv', label: 'Key 环境变量名', type: 'text', hint: '可选，如 EVOLVE_AUX_API_KEY；面板 Key 为空时从该环境变量取 Key' },
       { path: 'approval.mode', label: '审批档位', type: 'select', options: [['tiered', '分级（推荐）'], ['all', '全部人工'], ['none', '全部自动']] },
       { path: 'approval.lowRiskAuto', label: '低危自动落库', type: 'switch', hint: '踩坑记忆、归档不需要再批准' },
       { path: 'approval.mediumRequiresConfirm', label: '中危需确认', type: 'switch' },
       { path: 'composer.dockEnabled', label: '会话审批按钮', type: 'switch', hint: '关掉后输入框下方不再显示 Evolve 快捷按钮' },
       { path: 'nativeSkills.enabled', label: '发现 DSH 原生技能', type: 'switch', hint: '在技能栏只读列出 DSH 已装技能，可导入为带版本历史的 Evolve 技能' },
+      { path: 'skillAudit.nativeStaleDays', label: '官方技能过期天数', type: 'number', min: 1, max: 3650, hint: '官方技能内容超过该天数未变化会被审计标为 stale-content' },
+      { path: 'skillAudit.retireGraceDays', label: '技能退役宽限（天）', type: 'number', min: 0, max: 3650 },
+      { path: 'reminders.enabled', label: '待批提醒', type: 'switch', hint: '关掉后会话页 dock 不再展开待批收件箱，只保留命令小条' },
+      { path: 'reminders.staleAfterHours', label: '待批超时提醒（小时）', type: 'number', min: 1, max: 720 },
+      { path: 'reminders.escalateAfterDays', label: '待批升级提醒（天）', type: 'number', min: 1, max: 90, hint: '有高危提案或最老待批超过该天数时，收起的收件箱会自动重新展开' },
+      { path: 'reminders.dockPollSeconds', label: 'dock 轮询间隔（秒）', type: 'number', min: 15, max: 600 },
+      { path: 'volatility.enabled', label: '易过期记忆复核', type: 'switch', hint: '写入时按规则给易过期记忆打标，到期后在待批队列里请你复核（批准 = 仍有效并续期）' },
+      { path: 'volatility.shortDays', label: '易过期·短期复核（天）', type: 'number', min: 1, max: 3650, hint: '版本号 / 价格 / 最好 / 模型名类记忆的复核周期' },
+      { path: 'volatility.mediumDays', label: '易过期·中期复核（天）', type: 'number', min: 1, max: 3650, hint: '日期 / 链接 / 环境类记忆的复核周期' },
       { path: 'ledger.enabled', label: 'Token 账本', type: 'switch' },
       { path: 'ledger.compressToolOutputs', label: '压缩工具输出', type: 'switch' },
       { path: 'sync.enabled', label: '多设备同步', type: 'switch' },
@@ -833,9 +865,10 @@ window.__ModuleLoader__.load({
       { path: 'security.threatScan', label: '写入威胁扫描', type: 'switch' },
     ];
 
-    function SettingsSection({ state, save, busy }) {
+    function SettingsSection({ state, save, busy, act }) {
       const current = state.config || {};
       const [draft, setDraft] = React.useState({});
+      const [auxTest, setAuxTest] = React.useState(null);
       React.useEffect(() => setDraft({}), [state.now]);
       const valueOf = (path) => (Object.hasOwn(draft, path) ? draft[path] : current[path]);
       const set = (path, value) => setDraft((prev) => ({ ...prev, [path]: value }));
@@ -888,6 +921,19 @@ window.__ModuleLoader__.load({
                 }),
               );
             }
+            if (field.type === 'password') {
+              return h(
+                Field,
+                { key: field.path, label: field.label, hint: field.hint },
+                h('input', {
+                  type: 'password',
+                  value: value ?? '',
+                  autoComplete: 'off',
+                  style: INPUT,
+                  onChange: (event) => set(field.path, event.target.value),
+                }),
+              );
+            }
             return h(
               Field,
               { key: field.path, label: field.label, hint: field.hint },
@@ -909,6 +955,28 @@ window.__ModuleLoader__.load({
             Object.keys(changed).length ? `保存 ${Object.keys(changed).length} 项` : '没有改动',
           ),
           h('button', { type: 'button', style: BTN, disabled: busy, onClick: () => setDraft({}) }, '还原'),
+          h(
+            'button',
+            {
+              type: 'button',
+              style: BTN,
+              disabled: busy || typeof act !== 'function',
+              onClick: () => {
+                setAuxTest(null);
+                act({ action: 'aux-test', values: changed }).then((payload) => {
+                  if (payload && payload.auxTest) setAuxTest(payload.auxTest);
+                });
+              },
+            },
+            '测试自定义 API 连接',
+          ),
+          auxTest
+            ? h(
+                'span',
+                { style: { color: auxTest.ok ? T.ok : T.error, fontSize: 12 } },
+                auxTest.ok ? `连接成功：${auxTest.model} · ${auxTest.latencyMs}ms` : `连接失败：${auxTest.error}`,
+              )
+            : null,
         ),
       );
     }
@@ -1079,7 +1147,7 @@ window.__ModuleLoader__.load({
         h(SkillsSection, { state, act: panel.act, busy: panel.busy }),
         h(MemoriesSection, { state, act: panel.act, busy: panel.busy }),
         h(SyncAndAuditSection, { state, act: panel.act, busy: panel.busy }),
-        h(SettingsSection, { state, save: panel.save, busy: panel.busy }),
+        h(SettingsSection, { state, save: panel.save, busy: panel.busy, act: panel.act }),
         h(HelpSection, null),
       );
     }
@@ -1127,27 +1195,97 @@ window.__ModuleLoader__.load({
     };
     const DOCK_LABEL = { color: T.secondary, fontSize: 12, fontWeight: 600, marginRight: 2 };
 
+    const KIND_LABELS = {
+      memory_write: '记忆写入',
+      memory_update: '记忆更新',
+      memory_merge: '记忆合并',
+      memory_archive: '记忆归档',
+      physical_delete: '永久删除',
+      skill_create: '技能新建',
+      skill_update: '技能更新',
+      skill_rewrite: '技能重写',
+      skill_delete: '技能删除',
+      skill_review: '技能审计',
+      native_skill_review: '官方技能审计',
+      native_skill_retire: '官方技能退役',
+    };
+    const RISK_LABELS = { high: '高危', medium: '中危', low: '低危' };
+    const fmtAge = (minutes) => {
+      const mins = Math.max(0, Math.round(Number(minutes) || 0));
+      if (mins < 1) return '<1m';
+      if (mins < 60) return `${mins}m`;
+      const hours = Math.floor(mins / 60);
+      if (hours < 24) return `${hours}h ${mins % 60}m`;
+      return `${Math.floor(hours / 24)}d ${hours % 24}h`;
+    };
+
+    /**
+     * Conversation-page approval inbox. With nothing pending it collapses
+     * to a slim bar (label + one 命令 button); when proposals are waiting it
+     * expands into approval cards whose 批准/拒绝 buttons call the same
+     * action route as the settings page — no settings trip, no slash
+     * command to type. It polls the snapshot so proposals created by the
+     * patrol mid-session surface on their own.
+     */
     function EvolveDock(props) {
       const actions = props && props.inputActions;
       const setDraft = actions && typeof actions.setDraft === 'function' ? actions.setDraft : null;
       const [dockEnabled, setDockEnabled] = React.useState(true);
+      const [snapshot, setSnapshot] = React.useState(null);
+      const [loaded, setLoaded] = React.useState(false);
+      const [showCommands, setShowCommands] = React.useState(false);
+      const [collapsed, setCollapsed] = React.useState(false);
+      const [confirmId, setConfirmId] = React.useState(null);
+      const [busyId, setBusyId] = React.useState(null);
+      const [pollSeconds, setPollSeconds] = React.useState(60);
+      const lastTotalRef = React.useRef(0);
+      const confirmTimerRef = React.useRef(null);
+      const loadRef = React.useRef(null);
+
+      const load = React.useCallback(() => {
+        return fetch(STATE_ROUTE, { headers: { accept: 'application/json' } })
+          .then((response) => (response.ok ? response.json() : null))
+          .then((payload) => {
+            if (!payload || !payload.ok) return;
+            const total = (payload.proposals || []).length;
+            if (total > lastTotalRef.current || payload.reminders?.escalated) setCollapsed(false);
+            lastTotalRef.current = total;
+            const poll = Number(payload.config?.['reminders.dockPollSeconds']);
+            if (Number.isFinite(poll) && poll >= 15 && poll <= 600) setPollSeconds(poll);
+            setSnapshot(payload);
+            setLoaded(true);
+            // Keep this setter last: it is the opt-out switch for the dock.
+            setDockEnabled(payload.config?.['composer.dockEnabled'] !== false);
+          })
+          .catch(() => {});
+      }, []);
+      loadRef.current = load;
 
       // The dock follows the same snapshot as the settings panel. A failed or
       // unfinished fetch keeps it visible (opt-out, never opt-in), so a brief
       // Host hiccup never silently hides the approval controls.
       React.useEffect(() => {
-        let alive = true;
-        fetch(STATE_ROUTE, { headers: { accept: 'application/json' } })
-          .then((response) => (response.ok ? response.json() : null))
-          .then((payload) => {
-            if (!alive || !payload || !payload.ok) return;
-            setDockEnabled(payload.config?.['composer.dockEnabled'] !== false);
-          })
-          .catch(() => {});
-        return () => {
-          alive = false;
+        load();
+      }, [load]);
+
+      React.useEffect(() => {
+        const timer = setInterval(() => {
+          if (loadRef.current) loadRef.current();
+        }, pollSeconds * 1000);
+        if (timer && typeof timer.unref === 'function') timer.unref();
+        const onFocus = () => {
+          if (loadRef.current) loadRef.current();
         };
-      }, []);
+        if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+          window.addEventListener('focus', onFocus);
+        }
+        return () => {
+          clearInterval(timer);
+          if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+            window.removeEventListener('focus', onFocus);
+          }
+        };
+      }, [pollSeconds]);
 
       if (!setDraft || !dockEnabled) return null;
 
@@ -1159,13 +1297,135 @@ window.__ModuleLoader__.load({
         }
       };
 
+      const decide = (proposal, action) => {
+        if (action === 'approve' && proposal.risk === 'high' && confirmId !== proposal.id) {
+          setConfirmId(proposal.id);
+          if (confirmTimerRef.current) clearTimeout(confirmTimerRef.current);
+          confirmTimerRef.current = setTimeout(() => setConfirmId(null), 3000);
+          if (confirmTimerRef.current && typeof confirmTimerRef.current.unref === 'function') confirmTimerRef.current.unref();
+          return;
+        }
+        setConfirmId(null);
+        setBusyId(proposal.id);
+        fetch(ACTION_ROUTE, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ action, id: proposal.id }),
+        })
+          .then((response) => response.json())
+          .catch(() => null)
+          .then(() => {
+            setBusyId(null);
+            load();
+          });
+      };
+
+      const chipsRow = (extra) =>
+        h(
+          'div',
+          { style: dockRowStyle, 'data-evolve': 'dock' },
+          h('span', { style: DOCK_LABEL }, 'Evolve'),
+          ...CHIPS.map((chip) =>
+            h('button', { key: chip.id, type: 'button', title: chip.draft, style: chipStyleFor(chip.tone), onClick: () => send(chip.draft) }, chip.label),
+          ),
+          ...(extra ? [extra] : []),
+        );
+
+      // Before the first snapshot arrives, keep the legacy chip row so the
+      // approval controls never flash away during load.
+      if (!loaded) return chipsRow(null);
+
+      const proposals = snapshot?.proposals ?? [];
+      const remindersOn = snapshot?.config?.['reminders.enabled'] !== false;
+
+      if (proposals.length === 0 || !remindersOn) {
+        if (showCommands) {
+          return chipsRow(
+            h('button', { key: 'hide-commands', type: 'button', style: chipStyleFor('info'), onClick: () => setShowCommands(false) }, '收起'),
+          );
+        }
+        return h(
+          'div',
+          { style: dockRowStyle, 'data-evolve': 'dock' },
+          h('span', { style: DOCK_LABEL }, 'Evolve'),
+          h('button', { key: 'show-commands', type: 'button', style: chipStyleFor('info'), onClick: () => setShowCommands(true) }, '命令'),
+        );
+      }
+
+      if (collapsed) {
+        return h(
+          'div',
+          { style: dockRowStyle, 'data-evolve': 'dock' },
+          h('span', { style: DOCK_LABEL }, 'Evolve'),
+          h(
+            'button',
+            { key: 'pending-badge', type: 'button', style: chipStyleFor(snapshot?.reminders?.escalated ? 'error' : 'ok'), onClick: () => setCollapsed(false) },
+            `待批 ${proposals.length}`,
+          ),
+        );
+      }
+
+      const visible = proposals.slice(0, 5);
+      const cardStyle = {
+        border: `1px solid ${T.border}`,
+        borderRadius: 10,
+        padding: '6px 10px',
+        background: T.bg0,
+        display: 'flex',
+        flexDirection: 'column',
+        gap: 4,
+      };
       return h(
         'div',
-        { style: dockRowStyle, 'data-evolve': 'dock' },
-        h('span', { style: DOCK_LABEL }, 'Evolve'),
-        ...CHIPS.map((chip) =>
-          h('button', { key: chip.id, type: 'button', title: chip.draft, style: chipStyleFor(chip.tone), onClick: () => send(chip.draft) }, chip.label),
+        { style: { display: 'flex', flexDirection: 'column', gap: 6 }, 'data-evolve': 'dock' },
+        h(
+          'div',
+          { style: dockRowStyle },
+          h('span', { style: DOCK_LABEL }, 'Evolve'),
+          h('span', { style: { fontSize: 12, color: T.text, fontWeight: 600 } }, `待批 ${proposals.length} 条`),
+          snapshot?.reminders?.overdueCount
+            ? h('span', { style: { fontSize: 12, color: T.warn } }, `其中 ${snapshot.reminders.overdueCount} 条已超时`)
+            : null,
+          h('span', { style: { flex: 1 } }),
+          h('button', { key: 'collapse', type: 'button', style: chipStyleFor('info'), onClick: () => setCollapsed(true) }, '收起'),
         ),
+        ...visible.map((proposal) =>
+          h(
+            'div',
+            { key: proposal.id, style: cardStyle },
+            h(
+              'div',
+              { style: { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' } },
+              h('span', { style: { fontSize: 12, fontWeight: 700, color: T.text } }, `#${proposal.index} ${KIND_LABELS[proposal.kind] ?? proposal.kind}`),
+              h('span', { style: { fontSize: 11, color: proposal.risk === 'high' ? T.error : T.secondary } }, RISK_LABELS[proposal.risk] ?? proposal.risk),
+              h('span', { style: { fontSize: 11, color: T.secondary } }, `已等 ${fmtAge(proposal.ageMinutes)}`),
+            ),
+            h('div', { style: { fontSize: 12, color: T.secondary, wordBreak: 'break-word' } }, proposal.summary),
+            h(
+              'div',
+              { style: { display: 'flex', gap: 6 } },
+              h(
+                'button',
+                {
+                  key: 'approve',
+                  type: 'button',
+                  disabled: busyId === proposal.id,
+                  style: chipStyleFor(confirmId === proposal.id ? 'error' : 'ok'),
+                  onClick: () => decide(proposal, 'approve'),
+                },
+                confirmId === proposal.id ? '确认批准？' : '批准',
+              ),
+              h(
+                'button',
+                { key: 'reject', type: 'button', disabled: busyId === proposal.id, style: chipStyleFor('error'), onClick: () => decide(proposal, 'reject') },
+                '拒绝',
+              ),
+            ),
+          ),
+        ),
+        proposals.length > visible.length
+          ? h('div', { style: { fontSize: 12, color: T.secondary, padding: '0 4px' } }, `还有 ${proposals.length - visible.length} 条，去设置页看全部`)
+          : null,
       );
     }
 

@@ -1,9 +1,12 @@
 /**
- * Read-only discovery of skills installed by DeepSeek Harness itself.
+ * Discovery of skills installed by DeepSeek Harness itself.
  *
  * This module only reads `SKILL.md` files from an allowlisted set of roots.
- * It never fetches, never runs git, and never writes into DSH's skill store —
- * the Evolve panel shows these skills as a separate, clearly labelled group.
+ * It never fetches and never runs git; the Evolve panel shows these skills
+ * as a separate, clearly labelled group. Scanning stays read-only — the one
+ * write path for native skills lives in native-retire.js and only runs
+ * after a high-risk `native_skill_retire` proposal is approved, moving the
+ * skill directory into a restorable quarantine area.
  */
 import fs from 'node:fs';
 import os from 'node:os';
@@ -47,8 +50,12 @@ export function parseFrontmatter(text) {
 function expandPath(value, home) {
   const raw = String(value ?? '').trim();
   if (!raw) return null;
-  if (raw === '~') return home;
-  if (raw.startsWith('~/') || raw.startsWith('~\\')) return path.join(home, raw.slice(2));
+  // Always resolve: the `~` branch must go through path.resolve like the
+  // plain branch below, otherwise a home that is not absolute on the
+  // current platform (e.g. a Windows-style `C:/home` seen from POSIX)
+  // yields a relative root while every other root is absolute.
+  if (raw === '~') return path.resolve(home);
+  if (raw.startsWith('~/') || raw.startsWith('~\\')) return path.resolve(path.join(home, raw.slice(2)));
   return path.resolve(raw);
 }
 
