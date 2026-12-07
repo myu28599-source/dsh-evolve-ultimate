@@ -238,7 +238,7 @@ export function createEngine(rawConfig = {}, options = {}) {
     return replaySessionEvents(trajectory, { sessionId, projectId, events });
   };
 
-  const handlers = createHandlers({ db, cfg, tokenizer, clock, aux: auxRuntime, backfillSession });
+  const handlers = createHandlers({ db, cfg, tokenizer, clock, aux: auxRuntime, backfillSession, env, home: options.home ?? os.homedir(), dataDir });
 
   const schedulerApi = {
     status: (opts = {}) => schedulerStatus(db, cfg, { now: opts.now ?? clock() }),

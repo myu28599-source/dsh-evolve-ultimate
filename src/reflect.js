@@ -12,6 +12,7 @@
  * because quality is a property of the payload, not of the trigger.
  */
 import { createProposal } from './proposal.js';
+import { proposeNativeSkillReviews, proposeSkillUpdates } from './skill-audit.js';
 import { consumeSignal, hotSignals } from './signals.js';
 import { auditSkills, getSkill, SKILL_NAME_RE } from './skills.js';
 import { lifecyclePass, listMemories, markConflict, similarity } from './memory.js';
@@ -404,11 +405,20 @@ export function proposeMerges({ db, cfg, tokenizer, now = Date.now() }, { projec
 }
 
 /** Turn skill-health findings into review proposals (never silent rewrites). */
-export function proposeSkillReviews({ db, cfg, now = Date.now() }, { projectId = null } = {}) {
+export function proposeSkillReviews({ db, cfg, now = Date.now() }, { projectId = null, skipSkills = new Set() } = {}) {
   const findings = auditSkills(db, cfg, { projectId, now });
   const proposals = [];
   for (const finding of findings) {
+    if (finding.pinned) continue; // pinned skills are never proposed for retire/watch
+    if (skipSkills.has(finding.skill)) continue; // an update draft already covers this skill
     if (hasOpenProposal(db, 'skill_review', finding.skill)) continue;
+    // Retirement grading: a retire signal (low success, or unused past the
+    // archive threshold) only archives when the health score is also low;
+    // everything else is demoted to stale (watch) first.
+    const retireSignal = finding.reasons.some(
+      (reason) => reason.startsWith('low-success') || reason.startsWith('unused-for-long'),
+    );
+    const status = retireSignal && finding.score <= 50 ? 'archived' : 'stale';
     const created = createProposal(
       db,
       cfg,
@@ -421,7 +431,8 @@ export function proposeSkillReviews({ db, cfg, now = Date.now() }, { projectId =
         payload: {
           name: finding.skill,
           reasons: finding.reasons,
-          status: finding.reasons.some((reason) => reason.startsWith('low-success')) ? 'archived' : 'stale',
+          score: finding.score,
+          status,
           note: 'flagged by skill audit',
         },
       },
@@ -437,7 +448,7 @@ export function proposeSkillReviews({ db, cfg, now = Date.now() }, { projectId =
  * scheduler turns into a backoff, so a rate-limited provider suspends work
  * instead of blocking.
  */
-export function createHandlers({ db, cfg, tokenizer, clock = () => Date.now(), aux = null, reflectFn = null, backfillSession = null }) {
+export function createHandlers({ db, cfg, tokenizer, clock = () => Date.now(), aux = null, reflectFn = null, backfillSession = null, env = process.env, home = undefined, dataDir = null }) {
   return {
     async reflect_session(task, context) {
       const now = context?.now ?? clock();
@@ -505,8 +516,23 @@ export function createHandlers({ db, cfg, tokenizer, clock = () => Date.now(), a
     },
     async skill_audit(task, context) {
       const now = context?.now ?? clock();
-      const reviews = cfg.patrol.skillAudit ? proposeSkillReviews({ db, cfg, now }, {}) : [];
-      return { ok: true, result: { reviews: reviews.length, findings: reviews } };
+      if (!cfg.patrol.skillAudit) return { ok: true, result: { reviews: 0, updates: 0, nativeReviews: 0, findings: [] } };
+      // Update drafts first: a skill with a repair proposal is not also
+      // proposed for retire/watch in the same pass.
+      const updates = proposeSkillUpdates({ db, cfg, now }, {});
+      const reviews = proposeSkillReviews({ db, cfg, now }, { skipSkills: new Set(updates.map((entry) => entry.skill)) });
+      const nativeReviews = cfg.nativeSkills?.enabled === false
+        ? []
+        : proposeNativeSkillReviews({ db, cfg, now, env, home, dataDir });
+      return {
+        ok: true,
+        result: {
+          reviews: reviews.length,
+          updates: updates.length,
+          nativeReviews: nativeReviews.length,
+          findings: [...reviews, ...updates, ...nativeReviews],
+        },
+      };
     },
   };
 }

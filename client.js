@@ -830,6 +830,12 @@ window.__ModuleLoader__.load({
       { path: 'approval.mediumRequiresConfirm', label: '中危需确认', type: 'switch' },
       { path: 'composer.dockEnabled', label: '会话审批按钮', type: 'switch', hint: '关掉后输入框下方不再显示 Evolve 快捷按钮' },
       { path: 'nativeSkills.enabled', label: '发现 DSH 原生技能', type: 'switch', hint: '在技能栏只读列出 DSH 已装技能，可导入为带版本历史的 Evolve 技能' },
+      { path: 'skillAudit.nativeStaleDays', label: '官方技能过期天数', type: 'number', min: 1, max: 3650, hint: '官方技能内容超过该天数未变化会被审计标为 stale-content' },
+      { path: 'skillAudit.retireGraceDays', label: '技能退役宽限（天）', type: 'number', min: 0, max: 3650 },
+      { path: 'reminders.enabled', label: '待批提醒', type: 'switch', hint: '关掉后会话页 dock 不再展开待批收件箱，只保留命令小条' },
+      { path: 'reminders.staleAfterHours', label: '待批超时提醒（小时）', type: 'number', min: 1, max: 720 },
+      { path: 'reminders.escalateAfterDays', label: '待批升级提醒（天）', type: 'number', min: 1, max: 90, hint: '有高危提案或最老待批超过该天数时，收起的收件箱会自动重新展开' },
+      { path: 'reminders.dockPollSeconds', label: 'dock 轮询间隔（秒）', type: 'number', min: 15, max: 600 },
       { path: 'ledger.enabled', label: 'Token 账本', type: 'switch' },
       { path: 'ledger.compressToolOutputs', label: '压缩工具输出', type: 'switch' },
       { path: 'sync.enabled', label: '多设备同步', type: 'switch' },
@@ -1167,27 +1173,97 @@ window.__ModuleLoader__.load({
     };
     const DOCK_LABEL = { color: T.secondary, fontSize: 12, fontWeight: 600, marginRight: 2 };
 
+    const KIND_LABELS = {
+      memory_write: '记忆写入',
+      memory_update: '记忆更新',
+      memory_merge: '记忆合并',
+      memory_archive: '记忆归档',
+      physical_delete: '永久删除',
+      skill_create: '技能新建',
+      skill_update: '技能更新',
+      skill_rewrite: '技能重写',
+      skill_delete: '技能删除',
+      skill_review: '技能审计',
+      native_skill_review: '官方技能审计',
+      native_skill_retire: '官方技能退役',
+    };
+    const RISK_LABELS = { high: '高危', medium: '中危', low: '低危' };
+    const fmtAge = (minutes) => {
+      const mins = Math.max(0, Math.round(Number(minutes) || 0));
+      if (mins < 1) return '<1m';
+      if (mins < 60) return `${mins}m`;
+      const hours = Math.floor(mins / 60);
+      if (hours < 24) return `${hours}h ${mins % 60}m`;
+      return `${Math.floor(hours / 24)}d ${hours % 24}h`;
+    };
+
+    /**
+     * Conversation-page approval inbox. With nothing pending it collapses
+     * to a slim bar (label + one 命令 button); when proposals are waiting it
+     * expands into approval cards whose 批准/拒绝 buttons call the same
+     * action route as the settings page — no settings trip, no slash
+     * command to type. It polls the snapshot so proposals created by the
+     * patrol mid-session surface on their own.
+     */
     function EvolveDock(props) {
       const actions = props && props.inputActions;
       const setDraft = actions && typeof actions.setDraft === 'function' ? actions.setDraft : null;
       const [dockEnabled, setDockEnabled] = React.useState(true);
+      const [snapshot, setSnapshot] = React.useState(null);
+      const [loaded, setLoaded] = React.useState(false);
+      const [showCommands, setShowCommands] = React.useState(false);
+      const [collapsed, setCollapsed] = React.useState(false);
+      const [confirmId, setConfirmId] = React.useState(null);
+      const [busyId, setBusyId] = React.useState(null);
+      const [pollSeconds, setPollSeconds] = React.useState(60);
+      const lastTotalRef = React.useRef(0);
+      const confirmTimerRef = React.useRef(null);
+      const loadRef = React.useRef(null);
+
+      const load = React.useCallback(() => {
+        return fetch(STATE_ROUTE, { headers: { accept: 'application/json' } })
+          .then((response) => (response.ok ? response.json() : null))
+          .then((payload) => {
+            if (!payload || !payload.ok) return;
+            const total = (payload.proposals || []).length;
+            if (total > lastTotalRef.current || payload.reminders?.escalated) setCollapsed(false);
+            lastTotalRef.current = total;
+            const poll = Number(payload.config?.['reminders.dockPollSeconds']);
+            if (Number.isFinite(poll) && poll >= 15 && poll <= 600) setPollSeconds(poll);
+            setSnapshot(payload);
+            setLoaded(true);
+            // Keep this setter last: it is the opt-out switch for the dock.
+            setDockEnabled(payload.config?.['composer.dockEnabled'] !== false);
+          })
+          .catch(() => {});
+      }, []);
+      loadRef.current = load;
 
       // The dock follows the same snapshot as the settings panel. A failed or
       // unfinished fetch keeps it visible (opt-out, never opt-in), so a brief
       // Host hiccup never silently hides the approval controls.
       React.useEffect(() => {
-        let alive = true;
-        fetch(STATE_ROUTE, { headers: { accept: 'application/json' } })
-          .then((response) => (response.ok ? response.json() : null))
-          .then((payload) => {
-            if (!alive || !payload || !payload.ok) return;
-            setDockEnabled(payload.config?.['composer.dockEnabled'] !== false);
-          })
-          .catch(() => {});
-        return () => {
-          alive = false;
+        load();
+      }, [load]);
+
+      React.useEffect(() => {
+        const timer = setInterval(() => {
+          if (loadRef.current) loadRef.current();
+        }, pollSeconds * 1000);
+        if (timer && typeof timer.unref === 'function') timer.unref();
+        const onFocus = () => {
+          if (loadRef.current) loadRef.current();
         };
-      }, []);
+        if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+          window.addEventListener('focus', onFocus);
+        }
+        return () => {
+          clearInterval(timer);
+          if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+            window.removeEventListener('focus', onFocus);
+          }
+        };
+      }, [pollSeconds]);
 
       if (!setDraft || !dockEnabled) return null;
 
@@ -1199,13 +1275,135 @@ window.__ModuleLoader__.load({
         }
       };
 
+      const decide = (proposal, action) => {
+        if (action === 'approve' && proposal.risk === 'high' && confirmId !== proposal.id) {
+          setConfirmId(proposal.id);
+          if (confirmTimerRef.current) clearTimeout(confirmTimerRef.current);
+          confirmTimerRef.current = setTimeout(() => setConfirmId(null), 3000);
+          if (confirmTimerRef.current && typeof confirmTimerRef.current.unref === 'function') confirmTimerRef.current.unref();
+          return;
+        }
+        setConfirmId(null);
+        setBusyId(proposal.id);
+        fetch(ACTION_ROUTE, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ action, id: proposal.id }),
+        })
+          .then((response) => response.json())
+          .catch(() => null)
+          .then(() => {
+            setBusyId(null);
+            load();
+          });
+      };
+
+      const chipsRow = (extra) =>
+        h(
+          'div',
+          { style: dockRowStyle, 'data-evolve': 'dock' },
+          h('span', { style: DOCK_LABEL }, 'Evolve'),
+          ...CHIPS.map((chip) =>
+            h('button', { key: chip.id, type: 'button', title: chip.draft, style: chipStyleFor(chip.tone), onClick: () => send(chip.draft) }, chip.label),
+          ),
+          ...(extra ? [extra] : []),
+        );
+
+      // Before the first snapshot arrives, keep the legacy chip row so the
+      // approval controls never flash away during load.
+      if (!loaded) return chipsRow(null);
+
+      const proposals = snapshot?.proposals ?? [];
+      const remindersOn = snapshot?.config?.['reminders.enabled'] !== false;
+
+      if (proposals.length === 0 || !remindersOn) {
+        if (showCommands) {
+          return chipsRow(
+            h('button', { key: 'hide-commands', type: 'button', style: chipStyleFor('info'), onClick: () => setShowCommands(false) }, '收起'),
+          );
+        }
+        return h(
+          'div',
+          { style: dockRowStyle, 'data-evolve': 'dock' },
+          h('span', { style: DOCK_LABEL }, 'Evolve'),
+          h('button', { key: 'show-commands', type: 'button', style: chipStyleFor('info'), onClick: () => setShowCommands(true) }, '命令'),
+        );
+      }
+
+      if (collapsed) {
+        return h(
+          'div',
+          { style: dockRowStyle, 'data-evolve': 'dock' },
+          h('span', { style: DOCK_LABEL }, 'Evolve'),
+          h(
+            'button',
+            { key: 'pending-badge', type: 'button', style: chipStyleFor(snapshot?.reminders?.escalated ? 'error' : 'ok'), onClick: () => setCollapsed(false) },
+            `待批 ${proposals.length}`,
+          ),
+        );
+      }
+
+      const visible = proposals.slice(0, 5);
+      const cardStyle = {
+        border: `1px solid ${T.border}`,
+        borderRadius: 10,
+        padding: '6px 10px',
+        background: T.bg0,
+        display: 'flex',
+        flexDirection: 'column',
+        gap: 4,
+      };
       return h(
         'div',
-        { style: dockRowStyle, 'data-evolve': 'dock' },
-        h('span', { style: DOCK_LABEL }, 'Evolve'),
-        ...CHIPS.map((chip) =>
-          h('button', { key: chip.id, type: 'button', title: chip.draft, style: chipStyleFor(chip.tone), onClick: () => send(chip.draft) }, chip.label),
+        { style: { display: 'flex', flexDirection: 'column', gap: 6 }, 'data-evolve': 'dock' },
+        h(
+          'div',
+          { style: dockRowStyle },
+          h('span', { style: DOCK_LABEL }, 'Evolve'),
+          h('span', { style: { fontSize: 12, color: T.text, fontWeight: 600 } }, `待批 ${proposals.length} 条`),
+          snapshot?.reminders?.overdueCount
+            ? h('span', { style: { fontSize: 12, color: T.warn } }, `其中 ${snapshot.reminders.overdueCount} 条已超时`)
+            : null,
+          h('span', { style: { flex: 1 } }),
+          h('button', { key: 'collapse', type: 'button', style: chipStyleFor('info'), onClick: () => setCollapsed(true) }, '收起'),
         ),
+        ...visible.map((proposal) =>
+          h(
+            'div',
+            { key: proposal.id, style: cardStyle },
+            h(
+              'div',
+              { style: { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' } },
+              h('span', { style: { fontSize: 12, fontWeight: 700, color: T.text } }, `#${proposal.index} ${KIND_LABELS[proposal.kind] ?? proposal.kind}`),
+              h('span', { style: { fontSize: 11, color: proposal.risk === 'high' ? T.error : T.secondary } }, RISK_LABELS[proposal.risk] ?? proposal.risk),
+              h('span', { style: { fontSize: 11, color: T.secondary } }, `已等 ${fmtAge(proposal.ageMinutes)}`),
+            ),
+            h('div', { style: { fontSize: 12, color: T.secondary, wordBreak: 'break-word' } }, proposal.summary),
+            h(
+              'div',
+              { style: { display: 'flex', gap: 6 } },
+              h(
+                'button',
+                {
+                  key: 'approve',
+                  type: 'button',
+                  disabled: busyId === proposal.id,
+                  style: chipStyleFor(confirmId === proposal.id ? 'error' : 'ok'),
+                  onClick: () => decide(proposal, 'approve'),
+                },
+                confirmId === proposal.id ? '确认批准？' : '批准',
+              ),
+              h(
+                'button',
+                { key: 'reject', type: 'button', disabled: busyId === proposal.id, style: chipStyleFor('error'), onClick: () => decide(proposal, 'reject') },
+                '拒绝',
+              ),
+            ),
+          ),
+        ),
+        proposals.length > visible.length
+          ? h('div', { style: { fontSize: 12, color: T.secondary, padding: '0 4px' } }, `还有 ${proposals.length - visible.length} 条，去设置页看全部`)
+          : null,
       );
     }
 

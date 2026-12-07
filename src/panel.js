@@ -24,6 +24,10 @@ import { trajectoryStats } from './trajectory.js';
 import { resolveConflict, rollbackFromSnapshot, syncOnce, syncStatus } from './sync.js';
 import { normalizeConfig } from './config.js';
 import { testAuxConnection } from './aux-openai.js';
+import { auditNativeSkills, proposeNativeSkillReviews, proposeSkillUpdates } from './skill-audit.js';
+import { listQuarantined, restoreNativeSkill } from './native-retire.js';
+import { pendingDigest } from './reminders.js';
+import { proposeSkillReviews } from './reflect.js';
 
 export const ROUTES = {
   state: '/_dsh/evolve-ultimate/state',
@@ -53,6 +57,12 @@ const CONFIG_RULES = {
   'approval.mediumRequiresConfirm': { type: 'boolean' },
   'composer.dockEnabled': { type: 'boolean' },
   'nativeSkills.enabled': { type: 'boolean' },
+  'skillAudit.nativeStaleDays': { type: 'number', min: 1, max: 3650 },
+  'skillAudit.retireGraceDays': { type: 'number', min: 0, max: 3650 },
+  'reminders.enabled': { type: 'boolean' },
+  'reminders.staleAfterHours': { type: 'number', min: 1, max: 720 },
+  'reminders.escalateAfterDays': { type: 'number', min: 1, max: 90 },
+  'reminders.dockPollSeconds': { type: 'number', min: 15, max: 600 },
   'ledger.enabled': { type: 'boolean' },
   'ledger.compressToolOutputs': { type: 'boolean' },
   'sync.enabled': { type: 'boolean' },
@@ -160,10 +170,42 @@ export function panelState({ db, cfg, engine, clock = () => Date.now(), env = pr
     status: row.status,
     updatedAt: row.updated_at ?? null,
   }));
+  const dataDir = engine?.dataDir ?? null;
+  let nativeAudit = [];
+  let quarantined = [];
+  try {
+    quarantined = dataDir ? listQuarantined({ dataDir }) : [];
+  } catch {
+    quarantined = [];
+  }
   const nativeSkills =
     cfg.nativeSkills?.enabled === false
       ? []
       : scanNativeSkills({ env, home, cfg, now }).skills.map(nativeSkillSummary);
+  if (cfg.nativeSkills?.enabled !== false) {
+    try {
+      nativeAudit = auditNativeSkills({ db, env, home, cfg, now, dataDir });
+    } catch {
+      nativeAudit = [];
+    }
+    const auditByName = new Map(nativeAudit.map((entry) => [entry.name, entry]));
+    for (const summary of nativeSkills) {
+      const entry = auditByName.get(summary.name);
+      summary.score = entry?.score ?? null;
+      summary.reasons = entry?.reasons ?? [];
+      summary.recommendation = entry?.recommendation ?? null;
+      summary.quarantined = false;
+    }
+    nativeAudit = nativeAudit.map((entry) => ({ ...entry, quarantined: false }));
+  }
+  const reminders =
+    cfg.reminders?.enabled === false
+      ? { total: 0, byKind: {}, oldestAgeMs: 0, overdueCount: 0, escalated: false, items: [] }
+      : pendingDigest(db, {
+          now,
+          staleAfterHours: cfg.reminders?.staleAfterHours ?? 48,
+          escalateAfterDays: cfg.reminders?.escalateAfterDays ?? 7,
+        });
   const memories = db
     .all(
       `SELECT id, project_id, kind, title, body, tags, evidence, status, confidence, hits, heat, pinned, updated_at
@@ -200,7 +242,7 @@ export function panelState({ db, cfg, engine, clock = () => Date.now(), env = pr
   const applied = db.get("SELECT COUNT(*) AS n FROM proposal WHERE status = 'applied'");
   return {
     ok: true,
-    plugin: { name: 'dsh-evolve-ultimate', version: '0.2.0' },
+    plugin: { name: 'dsh-evolve-ultimate', version: '0.4.0' },
     dataDir: engine?.dataDir ?? null,
     schemaVersion: db.get('SELECT v FROM schema_meta WHERE k = ?', 'schema_version')?.v ?? null,
     tokenizer: engine?.tokenizer ? { kind: engine.tokenizer.kind, reason: engine.tokenizer.reason } : null,
@@ -231,6 +273,17 @@ export function panelState({ db, cfg, engine, clock = () => Date.now(), env = pr
     proposals,
     skills,
     nativeSkills,
+    nativeAudit,
+    quarantined: quarantined.map((entry) => ({
+      name: entry.name,
+      dirName: entry.dirName,
+      origin: entry.origin ?? null,
+      originalPath: entry.originalPath,
+      quarantinePath: entry.quarantinePath,
+      quarantinedAt: entry.quarantinedAt,
+      proposalId: entry.proposalId ?? null,
+    })),
+    reminders,
     memories,
     audit: recentAudit,
     config: flattenConfig(cfg),
@@ -261,6 +314,7 @@ export function runPanelAction({ db, cfg, engine, tokenizer, clock = () => Date.
   const now = clock();
   const deps = {
     tokenizer,
+    dataDir: engine?.dataDir ?? null,
     invalidate: () => {
       engine?.bumpWrite?.();
       engine?.invalidate?.();
@@ -279,7 +333,7 @@ export function runPanelAction({ db, cfg, engine, tokenizer, clock = () => Date.
     if (action === 'rollback-proposal') {
       const id = input.id ?? (input.index != null ? resolveAppliedIndex(db, input.index) : null);
       if (!id) return { ok: false, error: '没有可撤销的已应用提案' };
-      const result = rollbackProposal(db, cfg, id, { actor: 'user', now, tokenizer });
+      const result = rollbackProposal(db, cfg, id, { actor: 'user', now, tokenizer, dataDir: engine?.dataDir ?? null });
       return { ok: true, state: panelState({ db, cfg, engine, clock, env, home }), rolledBack: result?.applied ?? null };
     }
     if (action === 'scheduler-pause') {
@@ -519,6 +573,91 @@ export function runPanelAction({ db, cfg, engine, tokenizer, clock = () => Date.
       engine?.bumpWrite?.();
       engine?.invalidate?.();
       return { ok: true, state: panelState({ db, cfg, engine, clock, env, home }), resolved };
+    }
+    if (action === 'retire-native-skill') {
+      if (cfg.nativeSkills?.enabled === false) {
+        return { ok: false, error: 'DSH 技能发现已关闭' };
+      }
+      if (!deps.dataDir) return { ok: false, error: '缺少 dataDir，无法确定隔离区位置' };
+      if (!input.name && !input.path) return { ok: false, error: '缺少要退役的技能' };
+      const found = scanNativeSkills({ env, home, cfg, now }).skills.find(
+        (item) => item.name === String(input.name ?? '') || item.sourcePath === String(input.path ?? ''),
+      );
+      if (!found) return { ok: false, error: '没有找到该 DSH 技能（可能已被移除）' };
+      const confirm = String(input.confirm ?? '');
+      if (confirm !== found.dirName && confirm !== found.name) {
+        return { ok: false, error: `高风险操作：请输入技能目录名 ${found.dirName} 以确认隔离退役` };
+      }
+      const created = createProposal(
+        db,
+        cfg,
+        {
+          kind: 'native_skill_retire',
+          origin: 'panel',
+          confidence: 1,
+          payload: {
+            name: found.name,
+            dirName: found.dirName,
+            origin: found.origin,
+            sourcePath: found.sourcePath,
+            reason: 'settings page: typed confirmation hard retire',
+          },
+          now,
+        },
+        deps,
+      );
+      if (!created.ok) {
+        return { ok: false, error: `退役被拦截：${(created.reasons ?? []).map((hit) => hit.id ?? hit).join(', ') || '未知原因'}` };
+      }
+      if (created.path !== 'ask') {
+        return { ok: false, error: '高风险退役未进入人工确认，已拒绝执行' };
+      }
+      const approved = approveProposal(
+        db,
+        cfg,
+        created.proposal.id,
+        { actor: 'user', note: 'settings page: typed confirmation hard retire', now },
+        deps,
+      );
+      return {
+        ok: true,
+        state: panelState({ db, cfg, engine, clock, env, home }),
+        retired: approved?.applied ?? null,
+      };
+    }
+    if (action === 'restore-native-skill') {
+      if (!deps.dataDir) return { ok: false, error: '缺少 dataDir，无法确定隔离区位置' };
+      if (!input.name) return { ok: false, error: '缺少要恢复的技能名' };
+      const restored = restoreNativeSkill({ dataDir: deps.dataDir, name: String(input.name), now });
+      if (!restored.ok) {
+        if (restored.conflict === 'resurrected-conflict') {
+          return { ok: false, error: `resurrected-conflict：${restored.originalPath} 已被 DSH 重新放回，拒绝覆盖`, conflict: 'resurrected-conflict' };
+        }
+        return { ok: false, error: restored.error ?? '恢复失败' };
+      }
+      audit(db, { at: now, actor: 'user', action: 'native-skill.restored', targetKind: 'native-skill', targetId: restored.name, decision: 'applied', note: 'settings page' });
+      engine?.invalidate?.();
+      return { ok: true, state: panelState({ db, cfg, engine, clock, env, home }), restored };
+    }
+    if (action === 'run-skill-audit') {
+      const updates = proposeSkillUpdates({ db, cfg, now }, {});
+      const reviews = proposeSkillReviews({ db, cfg, now }, { skipSkills: new Set(updates.map((entry) => entry.skill)) });
+      const nativeReviews = cfg.nativeSkills?.enabled === false
+        ? []
+        : proposeNativeSkillReviews({ db, cfg, now, env, home, dataDir: deps.dataDir });
+      const nativeFindings = cfg.nativeSkills?.enabled === false
+        ? []
+        : auditNativeSkills({ db, env, home, cfg, now, dataDir: deps.dataDir });
+      return {
+        ok: true,
+        state: panelState({ db, cfg, engine, clock, env, home }),
+        auditRun: {
+          reviews: reviews.length,
+          updates: updates.length,
+          nativeReviews: nativeReviews.length,
+          nativeFindings: nativeFindings.filter((entry) => entry.reasons.length > 0).length,
+        },
+      };
     }
     return { ok: false, error: `未知操作：${action || '(空)'}` };
   } catch (error) {

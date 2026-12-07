@@ -73,11 +73,24 @@ export const DEFAULT_CONFIG = {
     maxContentChars: 60000,
     autoCreate: { minRepeat: 3, minConfidence: 0.6, requireApproval: true },
   },
-  // Read-only discovery of skills installed by DSH itself. Nothing here is
-  // fetched or executed; extra paths are only read from disk.
+  // Discovery of skills installed by DSH itself. Scanning is read-only and
+  // nothing is fetched or executed; the only write path is the high-risk
+  // native_skill_retire proposal, which quarantines a skill directory.
   nativeSkills: {
     enabled: true,
     paths: [],
+  },
+  // Unified skill audit thresholds (self-deposited + DSH native skills).
+  skillAudit: {
+    nativeStaleDays: 180,
+    retireGraceDays: 30,
+  },
+  // Pending-approval digest that powers the conversation dock inbox.
+  reminders: {
+    enabled: true,
+    staleAfterHours: 48,
+    escalateAfterDays: 7,
+    dockPollSeconds: 60,
   },
   reflect: {
     enabled: true,
@@ -221,6 +234,14 @@ export function normalizeConfig(raw = {}) {
   cfg.auxModel.apiKeyEnv = String(cfg.auxModel.apiKeyEnv ?? '').trim();
   // The only supported fallback is deterministic ordering: no second free model.
   cfg.auxModel.fallback = 'deterministic';
+  if (!isPlainObject(cfg.skillAudit)) cfg.skillAudit = { nativeStaleDays: 180, retireGraceDays: 30 };
+  cfg.skillAudit.nativeStaleDays = Math.max(1, Math.trunc(clampPositive(cfg.skillAudit.nativeStaleDays, 180)));
+  cfg.skillAudit.retireGraceDays = Math.max(0, Math.trunc(Number(cfg.skillAudit.retireGraceDays) || 0));
+  if (!isPlainObject(cfg.reminders)) cfg.reminders = { enabled: true, staleAfterHours: 48, escalateAfterDays: 7, dockPollSeconds: 60 };
+  cfg.reminders.enabled = cfg.reminders.enabled !== false;
+  cfg.reminders.staleAfterHours = Math.max(1, Math.trunc(clampPositive(cfg.reminders.staleAfterHours, 48)));
+  cfg.reminders.escalateAfterDays = Math.max(1, Math.trunc(clampPositive(cfg.reminders.escalateAfterDays, 7)));
+  cfg.reminders.dockPollSeconds = Math.min(600, Math.max(15, Math.trunc(clampPositive(cfg.reminders.dockPollSeconds, 60))));
   cfg.memory.maxBodyChars = Math.min(8000, Math.trunc(clampPositive(cfg.memory.maxBodyChars, 8000)));
   cfg.ledger.compressOverChars = Math.trunc(clampPositive(cfg.ledger.compressOverChars, 4000));
   if (!Array.isArray(cfg.inject.tiers) || cfg.inject.tiers.length === 0) {

@@ -1,9 +1,12 @@
 /**
- * Read-only discovery of skills installed by DeepSeek Harness itself.
+ * Discovery of skills installed by DeepSeek Harness itself.
  *
  * This module only reads `SKILL.md` files from an allowlisted set of roots.
- * It never fetches, never runs git, and never writes into DSH's skill store —
- * the Evolve panel shows these skills as a separate, clearly labelled group.
+ * It never fetches and never runs git; the Evolve panel shows these skills
+ * as a separate, clearly labelled group. Scanning stays read-only — the one
+ * write path for native skills lives in native-retire.js and only runs
+ * after a high-risk `native_skill_retire` proposal is approved, moving the
+ * skill directory into a restorable quarantine area.
  */
 import fs from 'node:fs';
 import os from 'node:os';
