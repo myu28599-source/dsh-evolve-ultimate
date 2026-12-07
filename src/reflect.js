@@ -18,6 +18,7 @@ import { lifecyclePass, listMemories, markConflict, similarity } from './memory.
 import { pruneLedger } from './ledger.js';
 import { fingerprint } from './text.js';
 import { newId } from './ids.js';
+import { markTracesDistilled, mineRecoveryPitfalls, mineTrajectoryPatterns } from './trajectory.js';
 
 /** Record one closed turn for a session (drives backlog detection). */
 export function noteTurn(db, { sessionId, projectId, turns = 1, now = Date.now() }) {
@@ -67,7 +68,7 @@ function slugFromSample(sample, hash) {
   return SKILL_NAME_RE.test(candidate) ? candidate : `task-${hash}`;
 }
 
-function skillDraft(sample, auxDraft = null) {
+function skillDraft(sample, auxDraft = null, observedSteps = null, meta = {}) {
   const hash = shortHash(sample);
   const name = auxDraft?.name && SKILL_NAME_RE.test(auxDraft.name) ? auxDraft.name : slugFromSample(sample, hash);
   if (auxDraft && auxDraft.description && Array.isArray(auxDraft.steps) && auxDraft.steps.length > 0) {
@@ -89,6 +90,17 @@ function skillDraft(sample, auxDraft = null) {
   }
   const description = String(sample ?? 'repeated task').slice(0, 120);
   const whenToUse = `Repeat of an earlier request: ${description}`.slice(0, 200);
+  const hasObserved = Array.isArray(observedSteps) && observedSteps.length >= 2;
+  const stepsLines = hasObserved
+    ? observedSteps.map((step, index) => `${index + 1}. ${step}`)
+    : [
+        '1. Confirm the request matches the trigger above.',
+        '2. Follow the procedure that worked last time (fill in after review).',
+        '3. Verify the result before reporting it.',
+      ];
+  const footer = hasObserved
+    ? `> Distilled from ${meta.count ?? 'multiple'} verified trajectory run(s) (${meta.toolSig ?? 'workflow'}). Review before pinning.`
+    : '> Draft raised by dsh-evolve-ultimate from a repeated request. Review and rewrite the steps before pinning it.';
   const content = [
     `# ${name}`,
     '',
@@ -96,13 +108,11 @@ function skillDraft(sample, auxDraft = null) {
     whenToUse,
     '',
     '## Steps',
-    '1. Confirm the request matches the trigger above.',
-    '2. Follow the procedure that worked last time (fill in after review).',
-    '3. Verify the result before reporting it.',
+    ...stepsLines,
     '',
-    '> Draft raised by dsh-evolve-ultimate from a repeated request. Review and rewrite the steps before pinning it.',
+    footer,
   ].join('\n');
-  return { name, description, whenToUse, content, mode: 'deterministic' };
+  return { name, description, whenToUse, content, mode: hasObserved ? 'trajectory' : 'deterministic' };
 }
 
 /**
@@ -192,6 +202,79 @@ export function reflectSession({ db, cfg, tokenizer, now = Date.now() }, { sessi
     }
   }
 
+  // Mine verified error -> recovery trajectories into actionable pitfall memories,
+  // and repeated/positively-rated multi-step tool trajectories into skill drafts.
+  // Collect trace IDs across both miners before marking distilled so a trace can
+  // inform both a recovery pitfall and a workflow skill in the same reflection pass.
+  const toDistill = new Set();
+  const recoveryPitfalls = projectId ? mineRecoveryPitfalls(db, { projectId, minCount: 2, limit: 4 }) : [];
+  for (const rec of recoveryPitfalls) {
+    if (hasOpenProposal(db, 'memory_write', rec.title)) continue;
+    const created = createProposal(
+      db,
+      cfg,
+      {
+        kind: 'memory_write',
+        projectId,
+        origin: 'reflect',
+        sessionId,
+        confidence: rec.positiveCount > 0 ? 0.8 : 0.72,
+        evidence: [{ quote: rec.body, count: rec.count, positive: rec.positiveCount }],
+        payload: {
+          kind: 'pitfall',
+          title: rec.title,
+          body: rec.body,
+          tags: `pitfall recovery ${rec.failedTool} ${rec.recoveryTool}`,
+        },
+      },
+      deps,
+    );
+    if (created.ok) {
+      proposals.push(created.proposal.id);
+      for (const tid of rec.traceIds) toDistill.add(tid);
+    }
+  }
+
+  const trajPatterns = mineTrajectoryPatterns(db, {
+    projectId: projectId ?? null,
+    minRepeat: Math.max(2, cfg.skills.autoCreate.minRepeat - 1),
+    limit: 4,
+  });
+  const distilledPatternSigs = new Set();
+  for (const pattern of trajPatterns) {
+    const auxDraft = overrides?.trajectorySkills?.get(pattern.toolSig) ?? null;
+    const draft = skillDraft(pattern.samplePrompt, auxDraft, pattern.steps, { count: pattern.count, toolSig: pattern.toolSig });
+    const existing = getSkill(db, draft.name);
+    if (existing && existing.status !== 'tombstone') continue;
+    if (hasOpenProposal(db, 'skill_create', draft.name)) continue;
+    const created = createProposal(
+      db,
+      cfg,
+      {
+        kind: 'skill_create',
+        projectId: projectId ?? null,
+        origin: 'reflect',
+        sessionId,
+        confidence: Math.min(0.9, cfg.skills.autoCreate.minConfidence + pattern.positiveCount * 0.1),
+        evidence: [{ quote: pattern.samplePrompt, toolSig: pattern.toolSig, count: pattern.count, positive: pattern.positiveCount }],
+        payload: {
+          name: draft.name,
+          description: draft.description,
+          whenToUse: draft.whenToUse,
+          content: draft.content,
+          changeReason: draft.mode === 'aux' ? 'trajectory pattern (aux)' : 'trajectory pattern',
+        },
+      },
+      deps,
+    );
+    if (created.ok) {
+      proposals.push(created.proposal.id);
+      distilledPatternSigs.add(pattern.toolSig);
+      for (const tid of pattern.traceIds) toDistill.add(tid);
+    }
+  }
+  if (toDistill.size > 0) markTracesDistilled(db, [...toDistill], now);
+
   db.run(
     'UPDATE reflect_log SET reflected_turns = ?, last_reflected_at = ?, project_id = COALESCE(?, project_id) WHERE session_id = ?',
     targetTurns,
@@ -206,7 +289,12 @@ export function reflectSession({ db, cfg, tokenizer, now = Date.now() }, { sessi
     sessionId,
     turns: targetTurns,
     proposals,
-    signals: { errors: errors.length, demands: demands.length },
+    signals: {
+      errors: errors.length,
+      demands: demands.length,
+      recoveries: recoveryPitfalls.length,
+      trajectories: distilledPatternSigs.size,
+    },
   };
 }
 
@@ -222,7 +310,7 @@ export async function reflectSessionWithAux({ db, cfg, tokenizer, aux = null, no
   if (targetTurns <= Number(log.reflected_turns)) {
     return { ok: true, skipped: true, reason: 'already-reflected', turns: Number(log.reflected_turns) };
   }
-  const overrides = { pitfalls: new Map(), skills: new Map() };
+  const overrides = { pitfalls: new Map(), skills: new Map(), trajectorySkills: new Map() };
   if (aux?.available) {
     const projectId = log.project_id ?? null;
     if (projectId && typeof aux.summarizePitfall === 'function') {
@@ -244,6 +332,21 @@ export async function reflectSessionWithAux({ db, cfg, tokenizer, aux = null, no
         const sample = String(signal.sample ?? signal.norm_key);
         const res = await aux.draftSkill({ sample, count: Number(signal.count) });
         if (res?.ok && res.draft) overrides.skills.set(signal.norm_key, res.draft);
+      }
+      const patterns = mineTrajectoryPatterns(db, {
+        projectId: projectId ?? null,
+        minRepeat: Math.max(2, cfg.skills.autoCreate.minRepeat - 1),
+        limit: 4,
+      });
+      for (const pattern of patterns) {
+        const res = await aux.draftSkill({
+          sample: pattern.samplePrompt,
+          count: pattern.count,
+          steps: pattern.steps,
+          toolSig: pattern.toolSig,
+          feedbackNotes: pattern.feedbackNotes,
+        });
+        if (res?.ok && res.draft) overrides.trajectorySkills.set(pattern.toolSig, res.draft);
       }
     }
   }
@@ -334,10 +437,17 @@ export function proposeSkillReviews({ db, cfg, now = Date.now() }, { projectId =
  * scheduler turns into a backoff, so a rate-limited provider suspends work
  * instead of blocking.
  */
-export function createHandlers({ db, cfg, tokenizer, clock = () => Date.now(), aux = null, reflectFn = null }) {
+export function createHandlers({ db, cfg, tokenizer, clock = () => Date.now(), aux = null, reflectFn = null, backfillSession = null }) {
   return {
     async reflect_session(task, context) {
       const now = context?.now ?? clock();
+      if (typeof backfillSession === 'function' && task.target) {
+        try {
+          await backfillSession(task.target, task.project_id ?? null);
+        } catch {
+          /* best-effort backfill from DSH sessionQuery */
+        }
+      }
       if (reflectFn) {
         const outcome = reflectFn({ db, cfg, tokenizer, now }, { sessionId: task.target, turns: task.payload?.turns });
         return { ok: true, result: outcome };

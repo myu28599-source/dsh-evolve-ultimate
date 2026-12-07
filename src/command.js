@@ -55,14 +55,21 @@ export function formatQueue(rows, { now = Date.now() } = {}) {
 
 export function formatStatus(status) {
   const counts = status.counts ?? {};
-  return [
+  const t = status.trajectory;
+  const lines = [
     `dataDir: ${status.dataDir ?? '?'}`,
     `schema: ${status.schemaVersion} · tokenizer: ${status.tokenizer?.kind} (${status.tokenizer?.reason})`,
     `memories: ${counts.memories} (本工程 ${counts.project_memories}) · skills: ${counts.skills} · pending: ${counts.pending} · audit: ${counts.audit_rows}`,
     `ledger: in=${status.ledger?.inputTokens} out=${status.ledger?.outputTokens} cacheRead=${status.ledger?.cacheReadTokens}`,
     `aux: ${status.config?.auxModel} · 注入预算 ${status.config?.injectChars} 字符 · 审批 ${status.config?.approvalMode}`,
     `sync: ${status.sync?.enabled ? `${status.sync.backend} (open conflicts ${status.sync.openConflicts})` : 'off'} · scheduler: ${status.scheduler?.enabled ? `${status.scheduler.intervalMinutes}m${status.scheduler.paused ? ' (paused)' : ''}` : 'off'}`,
-  ].join('\n');
+  ];
+  if (t && t.totalTurns > 0) {
+    lines.push(
+      `trajectory: turns=${t.totalTurns} (完成率 ${Math.round(t.completionRate * 100)}%) · avgTools=${t.avgTools} · avgToolMs=${t.avgToolMs} · feedback=+${t.positiveFeedback}/-${t.negativeFeedback}`,
+    );
+  }
+  return lines.join('\n');
 }
 
 export function formatScheduler(s) {

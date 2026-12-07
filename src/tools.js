@@ -11,6 +11,7 @@ import { audit } from './proposal.js';
 import { recall, touchMemories } from './recall.js';
 import { getSkill, listSkills, rollbackSkill, toDefinition } from './skills.js';
 import { ledgerSummary } from './ledger.js';
+import { trajectoryStats } from './trajectory.js';
 import { reorder } from './rerank.js';
 import { resolveConflict, rollbackFromSnapshot, syncOnce, syncStatus } from './sync.js';
 
@@ -551,6 +552,7 @@ export function buildTools({ db, cfg, tokenizer, resolveProject, invalidateSkill
             return acc;
           }, {}),
           ledger: ledgerSummary(db, { sessionId: exec?.agent?.id ?? null }),
+          trajectory: trajectoryStats(db, { projectId: project.projectId }),
           sync: syncStatus(db, cfg),
           config: {
             recall: cfg.recall.enabled,

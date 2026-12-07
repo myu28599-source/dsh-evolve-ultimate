@@ -222,11 +222,30 @@ const PITFALL_SYSTEM = [
  * Synthesise a structured skill draft from a repeated demand sample using auxModel.
  * Degrades cleanly to `{ ok: false, mode: 'deterministic', degraded }` on any failure.
  */
-export async function draftSkillWithAux({ sample, count = null, cfg, stream, limiter = null, sleepFn, random } = {}) {
+export async function draftSkillWithAux({
+  sample,
+  count = null,
+  steps = null,
+  toolSig = null,
+  feedbackNotes = null,
+  cfg,
+  stream,
+  limiter = null,
+  sleepFn,
+  random,
+} = {}) {
   if (!cfg?.auxModel?.enabled || !stream || !sample) {
     return { ok: false, mode: 'deterministic', degraded: !cfg?.auxModel?.enabled ? 'disabled' : 'no-stream', draft: null, usage: null };
   }
-  const prompt = `Repeated request (${count ?? 'multiple'} times):\n${String(sample).slice(0, 1200)}`;
+  const parts = [`Repeated request (${count ?? 'multiple'} times):\n${String(sample).slice(0, 1000)}`];
+  if (toolSig) parts.push(`Observed tool signature: ${toolSig}`);
+  if (Array.isArray(steps) && steps.length > 0) {
+    parts.push(`Verified successful steps:\n${steps.slice(0, 8).map((s, i) => `${i + 1}. ${s}`).join('\n')}`);
+  }
+  if (Array.isArray(feedbackNotes) && feedbackNotes.length > 0) {
+    parts.push(`User feedback notes: ${feedbackNotes.slice(0, 3).join(' | ')}`);
+  }
+  const prompt = parts.join('\n\n');
   const result = await runWithPolicy(
     async () => {
       const { text, usage } = await collectStream(stream, {

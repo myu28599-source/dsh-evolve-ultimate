@@ -20,6 +20,7 @@ import { nativeSkillSummary, scanNativeSkills } from './native-skills.js';
 import { sha1 } from './text.js';
 import { ledgerSummary } from './ledger.js';
 import { schedulerStatus } from './scheduler.js';
+import { trajectoryStats } from './trajectory.js';
 import { resolveConflict, rollbackFromSnapshot, syncOnce, syncStatus } from './sync.js';
 
 export const ROUTES = {
@@ -190,6 +191,7 @@ export function panelState({ db, cfg, engine, clock = () => Date.now(), env = pr
     tokenizer: engine?.tokenizer ? { kind: engine.tokenizer.kind, reason: engine.tokenizer.reason } : null,
     counts: { ...counts, applied: Number(applied?.n ?? 0), openConflicts: Number(openConflicts?.n ?? 0) },
     ledger: ledgerSummary(db),
+    trajectory: trajectoryStats(db),
     scheduler: {
       enabled: scheduler.enabled,
       paused: scheduler.paused,

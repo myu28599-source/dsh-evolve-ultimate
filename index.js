@@ -21,6 +21,7 @@ import { draftSkillWithAux, readCandidates, summarizePitfallWithAux } from './sr
 import { compressText } from './src/ledger.js';
 import { enqueue, runSchedulerCycle, schedulerStatus, setPaused, isPaused } from './src/scheduler.js';
 import { createHandlers, noteTurn, reflectSession, reflectSessionWithAux } from './src/reflect.js';
+import { createTrajectoryTracker, replaySessionEvents, trajectoryStats } from './src/trajectory.js';
 import { createEvolveCommand } from './src/command.js';
 import { audit } from './src/proposal.js';
 import { installPanelRoutes } from './src/panel.js';
@@ -103,7 +104,9 @@ export function createEngine(rawConfig = {}, options = {}) {
     projects: new Map(),
     queries: new Map(),
     cache: new Map(),
+    injected: new Map(),
     sessionSkills: new Map(),
+    lastTurnSkills: new Map(),
   };
 
   const bumpWrite = () => {
@@ -183,11 +186,14 @@ export function createEngine(rawConfig = {}, options = {}) {
       recordAuxUsage('recall-rank', result);
       return result;
     },
-    async draftSkill({ sample, count }) {
+    async draftSkill({ sample, count, steps, toolSig, feedbackNotes }) {
       if (!options.stream) return { ok: false, mode: 'deterministic', degraded: 'no-stream', draft: null };
       const result = await draftSkillWithAux({
         sample,
         count,
+        steps,
+        toolSig,
+        feedbackNotes,
         cfg,
         stream: options.stream,
         limiter,
@@ -209,7 +215,19 @@ export function createEngine(rawConfig = {}, options = {}) {
     },
   };
 
-  const handlers = createHandlers({ db, cfg, tokenizer, clock, aux: auxRuntime });
+  const trajectory = createTrajectoryTracker({ db, clock });
+
+  const backfillSession = async (sessionId, projectId) => {
+    const querySvc = options.getSessionQuery?.() ?? options.sessionQuery ?? null;
+    if (!querySvc?.listEvents || !sessionId) return 0;
+    const existing = db.get('SELECT COUNT(*) AS n FROM turn_trace WHERE session_id = ?', sessionId);
+    if (Number(existing?.n ?? 0) > 0) return 0;
+    const events = await querySvc.listEvents(sessionId);
+    if (!Array.isArray(events) || events.length === 0) return 0;
+    return replaySessionEvents(trajectory, { sessionId, projectId, events });
+  };
+
+  const handlers = createHandlers({ db, cfg, tokenizer, clock, aux: auxRuntime, backfillSession });
 
   const schedulerApi = {
     status: (opts = {}) => schedulerStatus(db, cfg, { now: opts.now ?? clock() }),
@@ -270,7 +288,9 @@ export function createEngine(rawConfig = {}, options = {}) {
     state.sessionSkills.delete(sessionId);
     const outcome = entry.hadError ? 'failure' : 'success';
     const now = clock();
-    for (const skillName of entry.skills) {
+    const used = [...entry.skills];
+    state.lastTurnSkills.set(sessionId, used);
+    for (const skillName of used) {
       recordSkillCall(db, skillName, outcome, { sessionId, now });
     }
   };
@@ -308,6 +328,7 @@ export function createEngine(rawConfig = {}, options = {}) {
     if (hit && hit.key === key) return hit.text;
     const injection = buildInjection(db, tokenizer, cfg, { projectId, query, now: clock() });
     state.cache.set(sessionId, { key, text: injection.text });
+    state.injected.set(sessionId, injection.items.map((item) => item.id));
     return injection.text;
   };
 
@@ -346,6 +367,59 @@ export function createEngine(rawConfig = {}, options = {}) {
       sample: `${name}: ${error.reason ?? error.code ?? ''}`.slice(0, 240),
       at: clock(),
     });
+  }
+
+  function noteFeedback(sessionId, item) {
+    if (!sessionId || !item?.rating) return null;
+    const rating = item.rating;
+    if (!['positive', 'negative'].includes(rating)) return null;
+    const trace = trajectory.onFeedback(sessionId, {
+      rating,
+      note: item.note ?? null,
+      category: item.category ?? null,
+    });
+    const now = clock();
+    const injectedIds = state.injected.get(sessionId) ?? [];
+    if (injectedIds.length > 0) {
+      db.tx((h) => {
+        for (const memId of injectedIds) {
+          if (rating === 'positive') {
+            h.run(
+              "UPDATE memory SET heat = MIN(1.0, heat + 0.15), confidence = MIN(1.0, confidence + 0.05), updated_at = ? WHERE id = ? AND status IN ('active','stale')",
+              now,
+              memId,
+            );
+          } else {
+            h.run(
+              "UPDATE memory SET heat = MAX(0.05, heat - 0.08), updated_at = ? WHERE id = ? AND pinned = 0 AND status IN ('active','stale')",
+              now,
+              memId,
+            );
+          }
+        }
+      });
+    }
+    const recentSkills = state.lastTurnSkills.get(sessionId) ?? [];
+    for (const skillName of recentSkills) {
+      recordSkillCall(db, skillName, rating === 'positive' ? 'success' : 'failure', {
+        sessionId,
+        note: `feedback:${rating}${item.note ? `:${String(item.note).slice(0, 60)}` : ''}`,
+        now,
+      });
+    }
+    if (rating === 'negative' && item.note && String(item.note).trim().length >= 6) {
+      const project = state.projects.get(sessionId);
+      bumpSignal(db, cfg, {
+        projectId: project?.projectId ?? null,
+        sessionId,
+        kind: 'error',
+        key: `feedback::${fingerprint(String(item.note)).slice(0, 12)}`,
+        sample: `用户负反馈(${item.category ?? 'general'}): ${String(item.note).slice(0, 200)}`,
+        at: now,
+      });
+    }
+    bumpWrite();
+    return trace;
   }
 
   function noteUsage(sessionId, message, event) {
@@ -405,6 +479,7 @@ export function createEngine(rawConfig = {}, options = {}) {
       counts: row,
       writeStamp: state.writeStamp,
       sessions: state.projects.size,
+      trajectory: trajectoryStats(db),
       config: {
         recall: cfg.recall.enabled,
         injectChars: cfg.inject.budgetChars,
@@ -433,6 +508,8 @@ export function createEngine(rawConfig = {}, options = {}) {
     noteUserMessage,
     noteToolResult,
     noteUsage,
+    noteFeedback,
+    trajectory,
     status,
     scheduler: schedulerApi,
     aux: auxRuntime,
@@ -520,6 +597,7 @@ export function apply(ctx, config = {}) {
         if (!llm?.stream) throw new Error('llm service unavailable');
         return llm.stream(request);
       },
+      getSessionQuery: () => service(ctx, 'sessionQuery'),
       approval: {
         // Resolved per ask: the service may not exist yet at apply time, and an
         // unavailable answer must leave the proposal pending rather than throw.
@@ -649,14 +727,56 @@ export function apply(ctx, config = {}) {
       const id = session?.id;
       if (!id || !event) return;
       const project = engine.resolveProject({ agent: { id } });
-      if (event.type === 'user/message') {
-        engine.noteUserMessage(id, messageText(event.data?.message));
+      if (event.type === 'turn/start') {
+        engine.trajectory.onTurnStart(id, event.data);
+      } else if (event.type === 'user/message') {
+        const parsed = engine.trajectory.onUserMessage(id, event.data);
+        if (parsed.isHuman && parsed.text) engine.noteUserMessage(id, parsed.text);
+      } else if (event.type === 'tool/call') {
+        engine.trajectory.onToolCall(id, {
+          callId: event.data?.callId,
+          name: event.data?.name,
+          arguments: event.data?.arguments,
+          turn: event.data?.turn,
+          at: event.ts,
+        });
       } else if (event.type === 'assistant/message') {
+        const text = messageText(event.data?.message);
+        if (text) engine.trajectory.onAssistantMessage(id, text);
         engine.noteUsage(id, event.data?.message, event.data);
       } else if (event.type === 'tool/result') {
-        engine.noteToolResult(id, { name: event.data?.message?.toolName ?? event.data?.name ?? 'tool', error: event.data?.error });
+        const toolName = event.data?.message?.toolName ?? event.data?.name ?? 'tool';
+        const callId = event.data?.message?.callId ?? event.data?.callId;
+        const isError = Boolean(event.data?.message?.isError || event.data?.error);
+        engine.trajectory.onToolResult(id, {
+          callId,
+          name: toolName,
+          isError,
+          error: event.data?.error,
+          at: event.ts,
+        });
+        engine.noteToolResult(id, { name: toolName, error: event.data?.error });
       } else if (event.type === 'turn/end') {
+        let snap = null;
+        try {
+          const projections = service(ctx, 'sessionProjections');
+          if (projections?.snapshot && session?.readonlyView) {
+            snap = projections.snapshot(session, ['sessionStats', 'turnOutline']);
+          }
+        } catch {
+          snap = null;
+        }
+        engine.trajectory.onTurnEnd(id, {
+          projectId: project.projectId,
+          turn: event.data?.turn,
+          reason: event.data?.reason,
+          statsSnapshot: snap?.values?.sessionStats ?? null,
+          outlineSnapshot: snap?.values?.turnOutline ?? null,
+          now: event.ts,
+        });
         engine.noteTurn(id, project.projectId, 1);
+      } else if (event.type === 'feedback/message-put') {
+        engine.noteFeedback(id, event.data?.item);
       }
     } catch (error) {
       log('warn', 'session/event handling failed', error);
@@ -679,9 +799,12 @@ export function apply(ctx, config = {}) {
     runningAgents.delete(id);
     engine.flushSessionSkills(id);
     const cleanup = () => {
+      engine.trajectory.clearSession(id);
       engine.state.projects.delete(id);
       engine.state.queries.delete(id);
       engine.state.cache.delete(id);
+      engine.state.injected.delete(id);
+      engine.state.lastTurnSkills.delete(id);
     };
     if (!engine.cfg.reflect.enabled || !engine.cfg.reflect.onSessionEnd) {
       cleanup();

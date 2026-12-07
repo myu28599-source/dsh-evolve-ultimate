@@ -8,12 +8,12 @@
 
 ### 让 Agent 记住走过的路，也长出自己的技能
 
-![DSH](https://img.shields.io/badge/DSH-0.2.2--rc.5%20verified-4E9BF1) ![Tests](https://img.shields.io/badge/tests-192%20suite-brightgreen) ![Node](https://img.shields.io/badge/node-%3E%3D22.19-brightgreen) ![License](https://img.shields.io/badge/license-MIT-yellow.svg) ![Telemetry](https://img.shields.io/badge/telemetry-none-blue)
+![DSH](https://img.shields.io/badge/DSH-0.2.2--rc.5%20verified-4E9BF1) ![Tests](https://img.shields.io/badge/tests-199%20suite-brightgreen) ![Node](https://img.shields.io/badge/node-%3E%3D22.19-brightgreen) ![License](https://img.shields.io/badge/license-MIT-yellow.svg) ![Telemetry](https://img.shields.io/badge/telemetry-none-blue)
 
-**长期记忆 · 技能自沉淀 · 分级审批 · 全程审计 · 随时回滚（v0.2.0）**
+**长期记忆 · 技能自沉淀 · 轨迹统计 · 分级审批 · 全程审计 · 随时回滚（v0.2.0）**
 
 > **当前版本 `0.2.0`** · 已在 **DSH `0.2.2-rc.5`** 真机验证（2026-11-27）· 兼容 `>= 0.2.1-rc.2 < 0.3.0`。
-> **192 项测试（unit 157 / integration 28 / scenario 7）**：全套通过（未安装可选 `@node-rs/jieba` 时跳过 1 项 jieba 专项测试）。
+> **199 项测试（unit 163 / integration 29 / scenario 7）**：全套通过（未安装可选 `@node-rs/jieba` 时跳过 1 项 jieba 专项测试）。
 
 📖 **[完整设计说明](docs/ARCHITECTURE.md)** —— 数据模型 / 事件钩子 / 配置全表 / 失败降级 / 实现状态。
 🧪 **[实效实测](docs/EFFICACY.md)** —— 不用测试桩直驱真实引擎：改述查询 12/12 top1、注入预算、自动沉淀/回滚全链路、生产库证据（脱敏）。
@@ -53,7 +53,7 @@
 ```powershell
 git clone https://github.com/myu28599-source/dsh-evolve-ultimate.git
 cd dsh-evolve-ultimate
-npm test        # 192 项测试；install 只需要可选依赖 @node-rs/jieba
+npm test        # 199 项测试；install 只需要可选依赖 @node-rs/jieba
 ```
 
 > 上面三条**不需要模型凭据、不需要联网**。然后在 DSH：**Plugins → Add plugin → 选择 `dsh-evolve-ultimate` 目录**，重启一次 DSH 即可；默认配置可用，`cordis.patch.yml` 里的键都是可选项。
@@ -87,11 +87,11 @@ npm test        # 192 项测试；install 只需要可选依赖 @node-rs/jieba
 
 - **🧠 不失忆**——按项目隔离的跨会话记忆，首轮就带上下文；注入段落内容稳定，不逐轮抖动，不破坏 prompt cache。
 - **💸 检索 0 token**——FTS5/BM25 + bigram 倒排 RRF 融合，**不调用模型**；中文用 `@node-rs/jieba` 预分词，缺包自动降级 bigram 并在 `evolve_status` 标明原因。
-- **🪤 技能自沉淀**——重复需求达到阈值生成草案，批准一次，后续会话直接可用；技能版本不可变，回滚只是切指针。
+- **🪤 技能自沉淀与轨迹驱动**——结合 DSH 会话轨迹（`tool/call`→`tool/result` 配对）、`sessionStats` 耗时统计与用户反馈（`feedback/message-put`）：提炼「错误→恢复」避坑记忆、基于真实成功工作流生成带步骤的技能草案，并自动区分人类提问与系统注入消息。
 - **🚦 分级门禁**——控制面引用 / 指令劫持 / 凭据泄漏 / 内联远程执行，写入前扫描命中即拦；高危变更永远人工确认。
-- **⏰ 双保险兜底**——会话结束立即复盘；另有独立的 45 分钟低频调度器扫未复盘会话、积压提案、记忆衰减、技能体检，队列落盘、幂等、可暂停。
-- **🖥️ 图形面板**——**设置 → Evolve** 一块面板管完队列、技能、记忆、参数；保存写回 `cordis.patch.yml` 并自动重启一次。
-- **📊 可复现验证**——192 项测试（`npm test`）+ 真实 Electron 宿主运行时的安装产物链路（`spike/verify-installed-host.mjs`）。
+- **⏰ 双保险兜底**——会话结束立即复盘；另有独立的 45 分钟低频调度器扫未复盘会话（支持从 `sessionQuery` 回填历史轨迹）、积压提案、记忆衰减、技能体检，队列落盘、幂等、可暂停。
+- **🖥️ 图形面板**——**设置 → Evolve** 一块面板管完队列、技能、记忆、同步冲突、审计日志、参数；保存写回 `cordis.patch.yml` 并自动重启一次。
+- **📊 可复现验证**——199 项测试（`npm test`）+ 真实 Electron 宿主运行时的安装产物链路（`spike/verify-installed-host.mjs`）。
 
 ## 🗺️ 插件全景
 
@@ -249,7 +249,7 @@ DeepSeek Harness (cordis)
 
 **尤其欢迎「经过验证有效」的提交。** issue 请给出触发条件、最小复现与实测读数；PR 请附改动说明与复跑命令（`npm test`、必要时 `spike/` 脚本）。结论以**能被独立复跑**为准；缺少证据、无法复现的描述，我们会先回帖请求补充再处置。
 
-- **测试门槛**：新改动必须保持 `npm test` 全绿（当前 192 项）；改配置语义请同步补 `test/unit/config.test.js` 与 [ARCHITECTURE §5](docs/ARCHITECTURE.md)。
+- **测试门槛**：新改动必须保持 `npm test` 全绿（当前 199 项）；改配置语义请同步补 `test/unit/config.test.js` 与 [ARCHITECTURE §5](docs/ARCHITECTURE.md)。
 - **失败路径优先**：限流、超时、冲突、回滚、降级这类「跑不通」的读数比「跑通了」更有价值，欢迎开 [Issue](https://github.com/myu28599-source/dsh-evolve-ultimate/issues) 并附 `evolve_status` 输出。
 - **安全缺陷**：含可直接利用细节的走私密通道，其余仍走公开 issue。
 
@@ -260,7 +260,7 @@ DeepSeek Harness (cordis)
 3. **变更一律分级**——风险门禁 + 人工裁决；高危永不自动放行。
 4. **留痕且可退**——应用/拒绝/回滚都有审计行；除物理删除外可回滚。
 5. **失败确定性降级**——jieba 缺失降 bigram，精读限流降 RRF，任务失败按退避重排。
-6. **测试先行**——增量独立可编译、可测试，测试不过不进下一个（当前 192 项）。
+6. **测试先行**——增量独立可编译、可测试，测试不过不进下一个（当前 199 项）。
 
 ## 许可证
 

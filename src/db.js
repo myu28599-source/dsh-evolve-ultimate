@@ -9,7 +9,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
-export const SCHEMA_VERSION = 2;
+export const SCHEMA_VERSION = 3;
 
 export const DDL = `
 CREATE TABLE IF NOT EXISTS schema_meta(k TEXT PRIMARY KEY, v TEXT NOT NULL);
@@ -332,6 +332,31 @@ CREATE TABLE IF NOT EXISTS scheduler_run(
   status       TEXT NOT NULL DEFAULT 'running',
   summary_json TEXT NOT NULL DEFAULT '{}'
 );
+
+CREATE TABLE IF NOT EXISTS turn_trace(
+  id               TEXT PRIMARY KEY,
+  session_id       TEXT NOT NULL,
+  project_id       TEXT,
+  turn             INTEGER NOT NULL,
+  prompt_preview   TEXT,
+  response_preview TEXT,
+  tool_seq_json    TEXT NOT NULL DEFAULT '[]',
+  tool_sig         TEXT,
+  tools_total      INTEGER NOT NULL DEFAULT 0,
+  tools_failed     INTEGER NOT NULL DEFAULT 0,
+  recovery_json    TEXT NOT NULL DEFAULT '[]',
+  turn_reason      TEXT NOT NULL DEFAULT 'completed',
+  llm_ms           INTEGER NOT NULL DEFAULT 0,
+  tool_ms          INTEGER NOT NULL DEFAULT 0,
+  steps            INTEGER NOT NULL DEFAULT 0,
+  feedback_rating  TEXT,
+  feedback_note    TEXT,
+  distilled_at     INTEGER,
+  created_at       INTEGER NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS ix_turn_trace_session_turn ON turn_trace(session_id, turn);
+CREATE INDEX IF NOT EXISTS ix_turn_trace_project_sig ON turn_trace(project_id, tool_sig, created_at);
+CREATE INDEX IF NOT EXISTS ix_turn_trace_distilled ON turn_trace(project_id, distilled_at, turn_reason);
 `;
 
 /**

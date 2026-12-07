@@ -412,6 +412,13 @@ window.__ModuleLoader__.load({
             `调度器：${s.enabled ? (s.paused ? '已暂停' : '运行中') : '关闭'} · 每 ${s.intervalMinutes ?? '?'} 分钟 · 最近 ${fmtTime(s.lastRun)} · 下次 ${fmtTime(s.nextRun)}`,
           ),
           h('span', null, `账本：${fmtNum(state.ledger?.calls)} 次调用 · 输入 ${fmtNum(state.ledger?.inputTokens)} tokens · 命中缓存 ${fmtNum(state.ledger?.cacheReadTokens)}`),
+          state.trajectory && state.trajectory.totalTurns > 0
+            ? h(
+                'span',
+                null,
+                `轨迹统计：${fmtNum(state.trajectory.totalTurns)} 轮 · 完成率 ${Math.round((state.trajectory.completionRate ?? 1) * 100)}% · 平均工具 ${state.trajectory.avgTools} 个 (${fmtNum(state.trajectory.avgToolMs)}ms) · 反馈 +${fmtNum(state.trajectory.positiveFeedback)} / -${fmtNum(state.trajectory.negativeFeedback)}`,
+              )
+            : null,
           h('span', null, `同步：${state.sync?.enabled ? `${state.sync.backend} · 冲突 ${fmtNum(counts.openConflicts)}` : '关闭（本地单库）'}`),
         ),
         h(

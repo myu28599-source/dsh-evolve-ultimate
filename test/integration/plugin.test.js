@@ -59,7 +59,7 @@ test('plugin: apply registers tools, a prompt section and a skill provider', asy
     assert.equal(app.providers.length, 1);
     const status = await app.tool('evolve_status').execute({}, app.exec());
     assert.equal(status.ok, true);
-    assert.equal(status.schemaVersion, '2');
+    assert.equal(status.schemaVersion, '3');
     assert.ok(status.tokenizer.kind === 'bigram' || status.tokenizer.kind === 'jieba');
   } finally {
     await app.close();
@@ -664,7 +664,7 @@ test('plugin: the /evolve command drives the queue from the keyboard', async () 
     assert.equal(app.engine.db.get('SELECT current_version FROM skill WHERE name = ?', 'command-approved').current_version, 1);
 
     const status = await run('status');
-    assert.match(status.text, /schema: 2/);
+    assert.match(status.text, /schema: 3/);
     assert.match(status.text, /skills: 1/);
 
     const help = await run('nonsense');
@@ -758,6 +758,54 @@ test('plugin: reading a skill in a session records skill call outcome at turn en
     assert.equal(afterFail.calls, 2);
     assert.equal(afterFail.successes, 1);
     assert.equal(afterFail.failures, 1);
+  } finally {
+    await app.close();
+  }
+});
+
+test('plugin: DSH native user/message source filtering, sessionProjections and feedback update memory & skills', async () => {
+  const app = boot({ approval: { mode: 'none' } });
+  try {
+    await app.sessionStart('s1');
+    const mem = await app.tool('evolve_remember').execute(
+      { kind: 'decision', title: '测试记忆', body: '用于验证反馈加权' },
+      app.exec('s1'),
+    );
+    const beforeHeat = app.engine.db.get('SELECT heat FROM memory WHERE id = ?', mem.memoryId).heat;
+
+    // Synthetic repeat-tool-reminder message must NOT create a demand signal
+    await app.ctx.emit(
+      'session/event',
+      { id: 's1' },
+      { type: 'user/message', data: { source: { kind: 'repeat-tool-reminder' }, content: [{ type: 'text', text: 'Synthetic warning notice' }] } },
+    );
+    assert.equal(app.engine.db.get("SELECT COUNT(*) AS n FROM demand_signal WHERE kind = 'demand'").n, 0);
+
+    // Real human DSH UserMessage
+    await app.ctx.emit(
+      'session/event',
+      { id: 's1' },
+      { type: 'user/message', ts: 100, data: { source: { kind: 'user' }, content: [{ type: 'text', text: '测试记忆查询和执行' }] } },
+    );
+    assert.equal(app.engine.db.get("SELECT COUNT(*) AS n FROM demand_signal WHERE kind = 'demand'").n, 1);
+
+    // Trigger injection so state.injected records mem.memoryId
+    app.sections.get('evolve-memory').text();
+
+    await app.ctx.emit('session/event', { id: 's1' }, { type: 'tool/call', ts: 110, data: { turn: 1, callId: 'c1', name: 'read', arguments: '{"path":"a.js"}' } });
+    await app.ctx.emit('session/event', { id: 's1' }, { type: 'tool/result', ts: 120, data: { turn: 1, message: { callId: 'c1', toolName: 'read', isError: false } } });
+    await app.ctx.emit('session/event', { id: 's1' }, { type: 'tool/call', ts: 130, data: { turn: 1, callId: 'c2', name: 'edit', arguments: '{"path":"a.js"}' } });
+    await app.ctx.emit('session/event', { id: 's1' }, { type: 'tool/result', ts: 140, data: { turn: 1, message: { callId: 'c2', toolName: 'edit', isError: false } } });
+    await app.ctx.emit('session/event', { id: 's1' }, { type: 'turn/end', ts: 150, data: { turn: 1, reason: { kind: 'completed' } } });
+
+    // Positive human feedback boosts injected memory heat
+    await app.ctx.emit('session/event', { id: 's1' }, { type: 'feedback/message-put', ts: 160, data: { item: { rating: 'positive', note: 'Helpful' } } });
+    const afterHeat = app.engine.db.get('SELECT heat FROM memory WHERE id = ?', mem.memoryId).heat;
+    assert.ok(afterHeat > beforeHeat, 'positive feedback should boost injected memory heat');
+
+    const status = await app.tool('evolve_status').execute({}, app.exec('s1'));
+    assert.equal(status.trajectory.totalTurns, 1);
+    assert.equal(status.trajectory.positiveFeedback, 1);
   } finally {
     await app.close();
   }
