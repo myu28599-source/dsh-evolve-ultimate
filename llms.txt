@@ -1,0 +1,20 @@
+# dsh-evolve-ultimate
+> Cross-session long-term memory and self-deposited skills for DeepSeek Harness (DSH): project-isolated local SQLite memory, zero-token deterministic recall, skill audit with restorable quarantine of native skills, volatile-memory review, tiered approval and full audit/rollback.
+> 让 DSH 的 Agent 记住走过的路，也长出自己的技能：按项目隔离的本机 SQLite 长期记忆、新会话首轮自动注入相关记忆、重复工作沉淀成技能草案（经批准才生效）、技能审计与官方技能可恢复退役、易过期记忆复核、分级审批与全程审计回滚。
+
+## Install
+- git clone https://github.com/myu28599-source/dsh-evolve-ultimate.git, then in DSH: Plugins -> Add plugin -> select the directory, restart DSH (per README).
+- Requires Node >= 24.9.0 and DSH >= 0.2.1-rc.2 < 0.3.0. Version: 2.0.0, License: MIT.
+
+## Use when
+- DSH forgets facts, decisions, or lessons from previous sessions and you want them recalled at the start of a new session.
+- You want repeated work distilled into reusable skills, with human approval for risky changes.
+- You want local-only memory with no telemetry by default.
+
+## Do not use when
+- You want cloud-synced memory (default storage is local SQLite; sync is opt-in directory sync only).
+- You want fully automatic skill changes with no approval (high-risk actions always require explicit user approval).
+
+## Links
+- Repository: https://github.com/myu28599-source/dsh-evolve-ultimate
+- Version: 2.0.0, License: MIT

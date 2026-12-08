@@ -4,6 +4,16 @@
   "private": true,
   "type": "module",
   "description": "Cross-session memory, self-deposited skills, tiered approval, audit and rollback for DeepSeek Harness.",
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "deepseek-harness",
+    "long-term-memory",
+    "agent-memory",
+    "skill-distillation",
+    "cross-session-memory",
+    "dsh-evolve-ultimate"
+  ],
   "license": "MIT",
   "engines": {
     "node": ">=24.9.0",

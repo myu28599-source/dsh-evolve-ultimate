@@ -25,6 +25,12 @@
 
 **dsh-evolve-ultimate is a working self-maintenance layer for an Agent.** It writes project facts, pitfalls and decisions into one local SQLite database, brings relevant memories back on the *first turn* of the next session, and turns repeated work into skill drafts that only take effect after you approve them. What gets stored, changed or rejected is decided by deterministic rules; every change leaves an audit row and almost everything can be rolled back. It does not train a model, and it does not call a model for retrieval.
 
+## When to use / when not to use
+
+- **What if DSH forgets what we agreed in the last session?** Install it: project facts, decisions, and pitfalls are written into a local SQLite database, and relevant memories are brought back on the first turn of the next session.
+- **Can repeated work become reusable skills?** Yes — repeated work is counted and distilled into skill drafts that only take effect after you approve them; high-risk actions always require explicit approval.
+- **Do not use when:** you want cloud-synced memory (the default is local-only storage with no telemetry), or you want fully automatic skill changes with no approval.
+
 > **Where do I start?** Open **Settings → Evolve** (or the bundle detail page) — the approval queue, skill versions, memory archive, parameter form and command sheet all live on one panel.
 
 ## ⚠️ Upgrade note: the default data directory is not inside your profile
