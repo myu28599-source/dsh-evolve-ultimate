@@ -18,6 +18,7 @@ import { currentVersion, getSkill, listSkills, pinSkill, rollbackSkill, saveSkil
 import { getMemory, pinMemory, setMemoryStatus } from './memory.js';
 import { nativeSkillSummary, scanNativeSkills } from './native-skills.js';
 import { sha1 } from './text.js';
+import { pluginVersion } from './version.js';
 import { ledgerSummary } from './ledger.js';
 import { schedulerStatus } from './scheduler.js';
 import { trajectoryStats } from './trajectory.js';
@@ -260,7 +261,7 @@ export function panelState({ db, cfg, engine, clock = () => Date.now(), env = pr
   const applied = db.get("SELECT COUNT(*) AS n FROM proposal WHERE status = 'applied'");
   return {
     ok: true,
-    plugin: { name: 'dsh-evolve-ultimate', version: '2.0.0' },
+    plugin: { name: 'dsh-evolve-ultimate', version: pluginVersion() },
     dataDir: engine?.dataDir ?? null,
     schemaVersion: db.get('SELECT v FROM schema_meta WHERE k = ?', 'schema_version')?.v ?? null,
     tokenizer: engine?.tokenizer ? { kind: engine.tokenizer.kind, reason: engine.tokenizer.reason } : null,

@@ -8,13 +8,13 @@
 
 ### Give your Agent a memory of the road it walked — and skills it grew itself
 
-![DSH](https://img.shields.io/badge/DSH-0.2.2--rc.5%20verified-4E9BF1) ![Tests](https://img.shields.io/badge/tests-224%20suite-brightgreen) ![Node](https://img.shields.io/badge/node-%3E%3D24.9-brightgreen) ![License](https://img.shields.io/badge/license-MIT-yellow.svg) ![Telemetry](https://img.shields.io/badge/telemetry-none-blue)
+![DSH](https://img.shields.io/badge/DSH-0.2.2--rc.5%20verified-4E9BF1) ![Tests](https://img.shields.io/badge/tests-230%20suite-brightgreen) ![Node](https://img.shields.io/badge/node-%3E%3D24.9-brightgreen) ![License](https://img.shields.io/badge/license-MIT-yellow.svg) ![Telemetry](https://img.shields.io/badge/telemetry-none-blue)
 
-**Persistent memory · Trajectory-driven skills · Tiered approval · Full audit · Instant rollback (v2.0.0)**
+**Persistent memory · Trajectory-driven skills · Tiered approval · Full audit · Instant rollback (v2.0.1)**
 
-> **Current version `2.0.0`** · verified on **DSH `0.2.2-rc.5`** (2026-11-27) · compatible with `>= 0.2.1-rc.2 < 0.3.0`.
+> **Current version `2.0.1`** · verified on **DSH `0.2.2-rc.5`** (2026-11-27) · compatible with `>= 0.2.1-rc.2 < 0.3.0`.
 > **Zero outbound by default.** The only exception is opt-in: if you switch the auxiliary model to a custom OpenAI-compatible API in the settings panel (`auxModel.transport: 'openai'`), distillation samples are sent to the endpoint you configured — nothing is sent anywhere until you enable it and provide a key.
-> **224-test suite**: unit 188 / integration 29 / scenario 7 (1 optional jieba test skipped when `@node-rs/jieba` is not installed).
+> **230-test suite**: unit 194 / integration 29 / scenario 7 (1 optional jieba test skipped when `@node-rs/jieba` is not installed).
 
 📖 **[Full design note](docs/ARCHITECTURE.md)** — data model, event hooks, configuration table, degradation matrix and implementation status.
 🧪 **[Efficacy test](docs/EFFICACY.md)** — real-engine test, no stubs: paraphrased queries 12/12 top-1, injection budget, auto-deposition/rollback end to end, production-DB evidence (sanitized).
@@ -54,7 +54,7 @@
 ```bash
 git clone https://github.com/myu28599-source/dsh-evolve-ultimate.git
 cd dsh-evolve-ultimate
-npm test        # 224-test suite; npm install only needs optional @node-rs/jieba
+npm test        # 230-test suite; npm install only needs optional @node-rs/jieba
 ```
 
 > No model credentials and no network needed for these commands. Then in DSH: **Plugins → Add plugin → select the `dsh-evolve-ultimate` directory**, restart once. Defaults work; every key in `cordis.patch.yml` is optional.
@@ -84,7 +84,7 @@ npm test        # 224-test suite; npm install only needs optional @node-rs/jieba
 - **🚦 Tiered gates** — control-plane references, prompt hijacking, credential leakage and inline remote execution are scanned before writes; high-risk changes always ask.
 - **⏰ Two safety nets** — session-end reflection plus a 45-minute scheduler with a persistent, idempotent, pausable queue.
 - **🖥️ One graphical panel** — Settings → Evolve handles queue, skills, memories, sync conflicts, audit logs and parameters; saving writes back to `cordis.patch.yml` and restarts once.
-- **📊 Reproducible** — 224-test suite plus an end-to-end check against installed artifacts in a real Electron host (`spike/verify-installed-host.mjs`).
+- **📊 Reproducible** — 230-test suite plus an end-to-end check against installed artifacts in a real Electron host (`spike/verify-installed-host.mjs`).
 
 ## 🩺 Skill audit, hard retirement and the conversation approval inbox (new in v0.4.0)
 
@@ -93,9 +93,18 @@ npm test        # 224-test suite; npm install only needs optional @node-rs/jieba
 - **Hard retirement for native skills** — once a high-risk `native_skill_retire` proposal is approved, the skill's **whole directory** is moved into `<dataDir>/quarantine/native-skills/` with a `manifest.json`: never deleted, restorable from the settings page, and the path is verified to sit inside an allowlisted native root before anything moves. Note that a DSH upgrade may reinstall the file — the audit then flags it as `resurrected`, and restore refuses to overwrite the fresh copy (`resurrected-conflict`) until you decide which one wins.
 - **Conversation-page approval inbox** — no more settings-page trips: the composer dock stays a one-line bar (Evolve + a 命令 button) while nothing is pending, and expands into approval cards (kind / risk / waiting time + approve/reject buttons, two-step confirm for high risk) when proposals arrive, collapsing again when the queue empties. It polls every `reminders.dockPollSeconds` (default 60), so proposals the patrol creates mid-session surface on their own; the same digest (total / overdue / escalated) is in the panel snapshot's `reminders` field.
 
+## 🩹 A deduped proposal no longer sinks the task (fixed in v2.0.1)
+
+Two symptoms point at the same defect: `reflect_session` tasks failing with `memory not created (near-duplicate)`, and proposals sitting at `status='approved'` with no `_applied` block in `payload_json`.
+
+- **Dedupe is a success, not a refusal** — `applyProposal` used to throw when `remember()` reported `duplicate` / `near-duplicate`. The proposal's INSERT is committed *before* the apply transaction, so the throw only rolled back the apply: the row stayed `approved` forever (never applied, never back in the queue) and the whole `reflect_session` task failed after three attempts. A deduped write now applies as an idempotent no-op with `created=false` and `deduped`.
+- **Rollback only undoes what the proposal created** — a deduped apply merely bumped the existing row's confidence and heat; tombstoning it on rollback would delete the user's own memory. Only `_applied.created === true` is reverted now; anything else lands in `report.skipped`.
+- **Titles keep the whole failure** — the old title took `sample.split(':')[0]`, so `tool: FS_EDIT_NOT_FOUND` and `tool: INVALID_ARGS` both became `重复错误：tool` and read as near-duplicates of each other. That was the actual source of the dedupe. Titles now keep the error code, and both an existing memory and an open proposal retire the signal (`LIKE` metacharacters are escaped — the `_` in an error code is a wildcard).
+- **Existing damage** — `spike/retire-stranded-proposals.mjs` retires stranded proposals as `rejected` with one audit row each, deleting nothing. It dry-runs by default and needs `--write`; back up `evolve.db`, `-wal` and `-shm` together and stop the plugin first.
+
 ## ⏳ Volatile memories: tagging, review and verify-first injection (new in v2.0.0)
 
-Some memories rot: versions move on, prices change, and "the best X" is dethroned next month. v2.0.0 adds a **fully deterministic, zero-model-call** shelf-life system for them (`src/volatility.js`):
+Some memories rot: versions move on, prices change, and "the best X" is dethroned next month. v2.0.1 adds a **fully deterministic, zero-model-call** shelf-life system for them (`src/volatility.js`):
 
 - **Tagged at write time** — the classifier combines the memory kind with content signals: `env` memories default to medium; a version number / price / superlative recommendation / model name in the text means short (review in 30 days by default); dates / URLs / temporal wording alone mean medium (90 days); internal preferences and decisions with no signal stay untagged. A `volatile` tag forces tagging, `permanent` / `stable` forces none. The verdict (tier, matched reasons, review deadline) lives in the memory's `meta_json` — no schema change.
 - **Expiry becomes a proposal** — when the patrol (`memory_maintenance`) finds a tagged memory past its deadline, it files a low-risk `memory_review` proposal that surfaces in the conversation dock inbox and the settings queue. **Approving means "still valid"**: it only renews the review clock and stamps the verification time — content and status are untouched. **Rejecting means you judged it stale**: rejection just closes the proposal, so archive (or update) the memory from the settings page afterwards; an update reclassifies it and restarts the clock. Rolling back an approved review restores the pre-renewal timestamps.

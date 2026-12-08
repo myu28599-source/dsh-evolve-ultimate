@@ -1,5 +1,29 @@
 # 增量交付记录
 
+## 增量 6（v2.0.1 去重提案卡死修复，2026-12-08）
+
+**症状**：`reflect_session` 调度任务成批 `failed`，`last_error` 全是 `evolve: memory not created (near-duplicate)`。同时库里堆着一批 `status='approved'` 但 `payload_json` 里没有 `_applied` 的提案——既不再被应用、也不会回到待批队列。生产库实测：63 条失败任务、219 条卡死提案，且这 219 条的标题**只有一种**（`重复错误：tool`）。
+
+**根因（两个缺陷叠加）**：
+
+1. **`applyProposal` 把去重当失败**：`remember()` 返回 `duplicate` / `near-duplicate` 时直接 `throw`。而 `createProposal` 的 INSERT 在 `db.tx()` **之外**已经提交，抛错只回滚应用阶段 —— 提案永远停在 `approved`，整条 `reflect_session` 任务被判失败并重试，三次后进 `failed`。
+2. **标题粒度太粗**：`reflect.js` 用 `重复错误：${sample.split(':')[0]}` 造标题，`tool: FS_EDIT_NOT_FOUND` 与 `tool: INVALID_ARGS` 都塌成 `重复错误：tool`。不同错误挤进同一个标题、互相判成近似重复 —— 这才是 near-duplicate 的真正来源。
+
+**修复**：
+
+- `src/proposal.js`：`memory_write` 分支把 `duplicate` / `near-duplicate` 当**幂等成功**处理（`created=false`，附 `deduped` 与 `similarity`），不再抛错。
+- `src/proposal.js`：`rollbackProposal` 只有 `applied.created === true` 才 tombstone，否则记进 `report.skipped`。否则回滚一条去重提案会删掉用户自己的记忆。
+- `src/reflect.js`：标题保留完整 sample；新增 `hasOpenProposal` 去重闸（`LIKE` 元字符按字面转义 —— 错误码带 `_`，是单字符通配符）；已存在同名记忆时同样消费信号（`dedupe:existing-proposal`），避免每轮巡检白跑。
+- `src/command.js`：`/evolve rollback` 在 `reverted` 为空时输出「无（该提案未新建数据）」，不再打印空串。
+- `src/version.js`（新增）：`pluginVersion()` 从 `package.json` 读版本。此前 `index.js` 的 `plugin.apply` 审计行写死 `0.2.0`、`panel.js` 快照写死 `2.0.0`，已双双与清单脱节；现在两处共用同一个来源。
+- `spike/retire-stranded-proposals.mjs`（新增）：一次性存库清理。把 `status='approved' AND payload_json NOT LIKE '%"_applied"%'` 的提案改为 `rejected`，每条写一行 `proposal.retired-stranded` 审计，**不删行**。默认 dry-run，加 `--write` 才落库。
+
+**测试**：230 项全过（原 224 + 新增 6）——去重应用、近似重复应用并报相似度、回滚去重不误删原记忆、不同错误保留不同标题、`LIKE` 元字符按字面匹配、已存在记忆消费信号。
+
+**存量处置**：清理前把 `evolve.db` / `-wal` / `-shm` 三个文件一并备份，停插件后执行 `--write`，219 条归档为 `rejected` 并留 219 行审计。清理后卡死提案归零，记忆与技能完好，`schema_version` 仍为 3。
+
+**实机验证**：重载插件后手动触发调度器，`reflect_session` 返回 `done`；连跑 5 次全部 `done`、`attempts=1`、无 `last_error`。
+
 ## 增量 5（v2.0.0 易过期记忆复核，2026-12-08）
 
 本增量与 v0.2.1 / v0.3.0 / v0.4.0 累积栈一并作为重大版本 **2.0.0** 发布（`package.json` 与面板 `plugin.version` 同步为 `2.0.0`）。

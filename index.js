@@ -26,6 +26,7 @@ import { createTrajectoryTracker, replaySessionEvents, trajectoryStats } from '.
 import { createEvolveCommand } from './src/command.js';
 import { audit } from './src/proposal.js';
 import { installPanelRoutes } from './src/panel.js';
+import { pluginVersion } from './src/version.js';
 
 /** Tool results that must reach the model byte-for-byte. */
 const NO_COMPRESS = new Set([
@@ -1008,7 +1009,7 @@ export function apply(ctx, config = {}) {
       action: 'plugin.apply',
       decision: 'applied',
       note: JSON.stringify(serviceSnapshot),
-      meta: { version: '0.2.0', tools: engine.toolset.definitions.length },
+      meta: { version: pluginVersion(), tools: engine.toolset.definitions.length },
     });
   } catch (error) {
     log('warn', 'apply audit failed', error);

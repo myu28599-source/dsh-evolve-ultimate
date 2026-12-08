@@ -8,12 +8,12 @@
 
 ### 让 Agent 记住走过的路，也长出自己的技能
 
-![DSH](https://img.shields.io/badge/DSH-0.2.2--rc.5%20verified-4E9BF1) ![Tests](https://img.shields.io/badge/tests-224%20suite-brightgreen) ![Node](https://img.shields.io/badge/node-%3E%3D24.9-brightgreen) ![License](https://img.shields.io/badge/license-MIT-yellow.svg) ![Telemetry](https://img.shields.io/badge/telemetry-none-blue)
+![DSH](https://img.shields.io/badge/DSH-0.2.2--rc.5%20verified-4E9BF1) ![Tests](https://img.shields.io/badge/tests-230%20suite-brightgreen) ![Node](https://img.shields.io/badge/node-%3E%3D24.9-brightgreen) ![License](https://img.shields.io/badge/license-MIT-yellow.svg) ![Telemetry](https://img.shields.io/badge/telemetry-none-blue)
 
-**长期记忆 · 技能自沉淀 · 轨迹统计 · 分级审批 · 全程审计 · 随时回滚（v2.0.0）**
+**长期记忆 · 技能自沉淀 · 轨迹统计 · 分级审批 · 全程审计 · 随时回滚（v2.0.1）**
 
-> **当前版本 `2.0.0`** · 已在 **DSH `0.2.2-rc.5`** 真机验证（2026-11-27）· 兼容 `>= 0.2.1-rc.2 < 0.3.0`。
-> **224 项测试（unit 188 / integration 29 / scenario 7）**：全套通过（未安装可选 `@node-rs/jieba` 时跳过 1 项 jieba 专项测试）。
+> **当前版本 `2.0.1`** · 已在 **DSH `0.2.2-rc.5`** 真机验证（2026-11-27）· 兼容 `>= 0.2.1-rc.2 < 0.3.0`。
+> **230 项测试（unit 194 / integration 29 / scenario 7）**：全套通过（未安装可选 `@node-rs/jieba` 时跳过 1 项 jieba 专项测试）。
 
 📖 **[完整设计说明](docs/ARCHITECTURE.md)** —— 数据模型 / 事件钩子 / 配置全表 / 失败降级 / 实现状态。
 🧪 **[实效实测](docs/EFFICACY.md)** —— 不用测试桩直驱真实引擎：改述查询 12/12 top1、注入预算、自动沉淀/回滚全链路、生产库证据（脱敏）。
@@ -53,7 +53,7 @@
 ```powershell
 git clone https://github.com/myu28599-source/dsh-evolve-ultimate.git
 cd dsh-evolve-ultimate
-npm test        # 224 项测试；install 只需要可选依赖 @node-rs/jieba
+npm test        # 230 项测试；install 只需要可选依赖 @node-rs/jieba
 ```
 
 > 上面三条**不需要模型凭据、不需要联网**。然后在 DSH：**Plugins → Add plugin → 选择 `dsh-evolve-ultimate` 目录**，重启一次 DSH 即可；默认配置可用，`cordis.patch.yml` 里的键都是可选项。
@@ -91,7 +91,7 @@ npm test        # 224 项测试；install 只需要可选依赖 @node-rs/jieba
 - **🚦 分级门禁**——控制面引用 / 指令劫持 / 凭据泄漏 / 内联远程执行，写入前扫描命中即拦；高危变更永远人工确认。
 - **⏰ 双保险兜底**——会话结束立即复盘；另有独立的 45 分钟低频调度器扫未复盘会话（支持从 `sessionQuery` 回填历史轨迹）、积压提案、记忆衰减、技能体检，队列落盘、幂等、可暂停。
 - **🖥️ 图形面板**——**设置 → Evolve** 一块面板管完队列、技能、记忆、同步冲突、审计日志、参数；保存写回 `cordis.patch.yml` 并自动重启一次。
-- **📊 可复现验证**——224 项测试（`npm test`）+ 真实 Electron 宿主运行时的安装产物链路（`spike/verify-installed-host.mjs`）。
+- **📊 可复现验证**——230 项测试（`npm test`）+ 真实 Electron 宿主运行时的安装产物链路（`spike/verify-installed-host.mjs`）。
 
 ## 🩺 技能审计、硬退役与会话页待批收件箱（v0.4.0 新增）
 
@@ -99,6 +99,15 @@ npm test        # 224 项测试；install 只需要可选依赖 @node-rs/jieba
 - **分级处置**——审计结论只走提案：还在被用但内容坏了的自技能生成确定性修订草案（`skill_update`，去重步骤+补触发条件，不依赖模型）；退役信号强且分数低的进 `archived`，其余先标 `stale` 观察；置顶技能永不被提退役。官方技能先走 `native_skill_review` 记录处置意见（update / retire / watch），不直接动文件。
 - **官方技能硬退役**——`native_skill_retire`（高危提案）批准后，官方技能的**整个目录**被移到 `<dataDir>/quarantine/native-skills/` 隔离区并写 `manifest.json`，不删除、可从设置页一键恢复；隔离前会校验路径必须落在官方技能根目录内。注意：DSH 升级可能把官方技能文件重新放回——审计会把这种情况检出为 `resurrected`，且恢复时拒绝覆盖新文件（`resurrected-conflict`），先由你决定保留哪份。
 - **会话页待批收件箱**——不用再去设置页翻队列：会话输入框下方的 dock 平时只占一行小条（Evolve +「命令」），有待批提案时自动展开成审批卡（类型/风险/等待时长 + 批准/拒绝按钮，高危需二次确认），批完自动收起；dock 每 `reminders.dockPollSeconds` 秒（默认 60）轮询一次，巡逻在会话中途产生的新提案也会自己冒出来。待批摘要（总数/超时数/是否升级）同时出现在设置页快照的 `reminders` 字段。
+
+## 🩹 去重提案不再拖垮任务（v2.0.1 修复）
+
+调度器成批失败时，看这两处：`reflect_session` 任务的 `last_error` 是否为 `memory not created (near-duplicate)`；以及库里是否有 `status='approved'` 但 `payload_json` 里没有 `_applied` 的提案。两者同时出现，就是这个已修的缺陷。
+
+- **去重 = 成功，不是拒绝**——`applyProposal` 过去在 `remember()` 报 `duplicate` / `near-duplicate` 时抛错。而提案的 INSERT 在应用事务**之外**已提交，抛错只回滚应用阶段：提案永远停在 `approved`（既不会再被应用，也不回待批队列），整条 `reflect_session` 任务被判失败并重试三次。现在去重按幂等成功处理，结果里带 `created=false` 与 `deduped`。
+- **回滚只撤销自己建的数据**——去重应用只抬高了原记忆的置信度与热度；此时回滚若照常 tombstone，会把用户自己的记忆删掉。现在只有 `_applied.created === true` 才撤销，否则记入 `report.skipped`。
+- **标题不再塌缩**——旧标题取 `sample.split(':')[0]`，`tool: FS_EDIT_NOT_FOUND` 与 `tool: INVALID_ARGS` 都变成 `重复错误：tool`，不同错误互相判成近似重复。这才是 near-duplicate 的真正来源。现在标题保留完整错误码，并对已存在同名记忆与开着的提案都设了闸（`LIKE` 元字符按字面转义——错误码里的 `_` 是通配符）。
+- **存量清理**——`spike/retire-stranded-proposals.mjs` 把卡死提案归档为 `rejected` 并逐条写审计，不删行。默认 dry-run，`--write` 才落库；执行前请把 `evolve.db`、`-wal`、`-shm` 三个文件一并备份，并先停插件。
 
 ## ⏳ 易过期记忆：打标、复核与注入核对提示（v2.0.0 新增）
 
