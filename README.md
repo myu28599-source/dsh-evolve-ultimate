@@ -10,9 +10,9 @@
 
 ![DSH](https://img.shields.io/badge/DSH-0.2.2--rc.5%20verified-4E9BF1) ![Tests](https://img.shields.io/badge/tests-230%20suite-brightgreen) ![Node](https://img.shields.io/badge/node-%3E%3D24.9-brightgreen) ![License](https://img.shields.io/badge/license-MIT-yellow.svg) ![Telemetry](https://img.shields.io/badge/telemetry-none-blue)
 
-**长期记忆 · 技能自沉淀 · 轨迹统计 · 分级审批 · 全程审计 · 随时回滚（v2.0.1）**
+**长期记忆 · 技能自沉淀 · 轨迹统计 · 分级审批 · 全程审计 · 随时回滚（v2.0.0）**
 
-> **当前版本 `2.0.1`** · 已在 **DSH `0.2.2-rc.5`** 真机验证（2026-11-27）· 兼容 `>= 0.2.1-rc.2 < 0.3.0`。
+> **当前版本 `2.0.0`** · 已在 **DSH `0.2.2-rc.5`** 真机验证（2026-11-27）· 兼容 `>= 0.2.1-rc.2 < 0.3.0`。
 > **230 项测试（unit 194 / integration 29 / scenario 7）**：全套通过（未安装可选 `@node-rs/jieba` 时跳过 1 项 jieba 专项测试）。
 
 📖 **[完整设计说明](docs/ARCHITECTURE.md)** —— 数据模型 / 事件钩子 / 配置全表 / 失败降级 / 实现状态。
@@ -100,7 +100,7 @@ npm test        # 230 项测试；install 只需要可选依赖 @node-rs/jieba
 - **官方技能硬退役**——`native_skill_retire`（高危提案）批准后，官方技能的**整个目录**被移到 `<dataDir>/quarantine/native-skills/` 隔离区并写 `manifest.json`，不删除、可从设置页一键恢复；隔离前会校验路径必须落在官方技能根目录内。注意：DSH 升级可能把官方技能文件重新放回——审计会把这种情况检出为 `resurrected`，且恢复时拒绝覆盖新文件（`resurrected-conflict`），先由你决定保留哪份。
 - **会话页待批收件箱**——不用再去设置页翻队列：会话输入框下方的 dock 平时只占一行小条（Evolve +「命令」），有待批提案时自动展开成审批卡（类型/风险/等待时长 + 批准/拒绝按钮，高危需二次确认），批完自动收起；dock 每 `reminders.dockPollSeconds` 秒（默认 60）轮询一次，巡逻在会话中途产生的新提案也会自己冒出来。待批摘要（总数/超时数/是否升级）同时出现在设置页快照的 `reminders` 字段。
 
-## 🩹 去重提案不再拖垮任务（v2.0.1 修复）
+## 🩹 去重提案不再拖垮任务（v2.0.0 修复）
 
 调度器成批失败时，看这两处：`reflect_session` 任务的 `last_error` 是否为 `memory not created (near-duplicate)`；以及库里是否有 `status='approved'` 但 `payload_json` 里没有 `_applied` 的提案。两者同时出现，就是这个已修的缺陷。
 

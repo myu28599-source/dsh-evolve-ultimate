@@ -10,9 +10,9 @@
 
 ![DSH](https://img.shields.io/badge/DSH-0.2.2--rc.5%20verified-4E9BF1) ![Tests](https://img.shields.io/badge/tests-230%20suite-brightgreen) ![Node](https://img.shields.io/badge/node-%3E%3D24.9-brightgreen) ![License](https://img.shields.io/badge/license-MIT-yellow.svg) ![Telemetry](https://img.shields.io/badge/telemetry-none-blue)
 
-**Persistent memory · Trajectory-driven skills · Tiered approval · Full audit · Instant rollback (v2.0.1)**
+**Persistent memory · Trajectory-driven skills · Tiered approval · Full audit · Instant rollback (v2.0.0)**
 
-> **Current version `2.0.1`** · verified on **DSH `0.2.2-rc.5`** (2026-11-27) · compatible with `>= 0.2.1-rc.2 < 0.3.0`.
+> **Current version `2.0.0`** · verified on **DSH `0.2.2-rc.5`** (2026-11-27) · compatible with `>= 0.2.1-rc.2 < 0.3.0`.
 > **Zero outbound by default.** The only exception is opt-in: if you switch the auxiliary model to a custom OpenAI-compatible API in the settings panel (`auxModel.transport: 'openai'`), distillation samples are sent to the endpoint you configured — nothing is sent anywhere until you enable it and provide a key.
 > **230-test suite**: unit 194 / integration 29 / scenario 7 (1 optional jieba test skipped when `@node-rs/jieba` is not installed).
 
@@ -93,7 +93,7 @@ npm test        # 230-test suite; npm install only needs optional @node-rs/jieba
 - **Hard retirement for native skills** — once a high-risk `native_skill_retire` proposal is approved, the skill's **whole directory** is moved into `<dataDir>/quarantine/native-skills/` with a `manifest.json`: never deleted, restorable from the settings page, and the path is verified to sit inside an allowlisted native root before anything moves. Note that a DSH upgrade may reinstall the file — the audit then flags it as `resurrected`, and restore refuses to overwrite the fresh copy (`resurrected-conflict`) until you decide which one wins.
 - **Conversation-page approval inbox** — no more settings-page trips: the composer dock stays a one-line bar (Evolve + a 命令 button) while nothing is pending, and expands into approval cards (kind / risk / waiting time + approve/reject buttons, two-step confirm for high risk) when proposals arrive, collapsing again when the queue empties. It polls every `reminders.dockPollSeconds` (default 60), so proposals the patrol creates mid-session surface on their own; the same digest (total / overdue / escalated) is in the panel snapshot's `reminders` field.
 
-## 🩹 A deduped proposal no longer sinks the task (fixed in v2.0.1)
+## 🩹 A deduped proposal no longer sinks the task (fixed in v2.0.0)
 
 Two symptoms point at the same defect: `reflect_session` tasks failing with `memory not created (near-duplicate)`, and proposals sitting at `status='approved'` with no `_applied` block in `payload_json`.
 
@@ -104,7 +104,7 @@ Two symptoms point at the same defect: `reflect_session` tasks failing with `mem
 
 ## ⏳ Volatile memories: tagging, review and verify-first injection (new in v2.0.0)
 
-Some memories rot: versions move on, prices change, and "the best X" is dethroned next month. v2.0.1 adds a **fully deterministic, zero-model-call** shelf-life system for them (`src/volatility.js`):
+Some memories rot: versions move on, prices change, and "the best X" is dethroned next month. v2.0.0 adds a **fully deterministic, zero-model-call** shelf-life system for them (`src/volatility.js`):
 
 - **Tagged at write time** — the classifier combines the memory kind with content signals: `env` memories default to medium; a version number / price / superlative recommendation / model name in the text means short (review in 30 days by default); dates / URLs / temporal wording alone mean medium (90 days); internal preferences and decisions with no signal stay untagged. A `volatile` tag forces tagging, `permanent` / `stable` forces none. The verdict (tier, matched reasons, review deadline) lives in the memory's `meta_json` — no schema change.
 - **Expiry becomes a proposal** — when the patrol (`memory_maintenance`) finds a tagged memory past its deadline, it files a low-risk `memory_review` proposal that surfaces in the conversation dock inbox and the settings queue. **Approving means "still valid"**: it only renews the review clock and stamps the verification time — content and status are untouched. **Rejecting means you judged it stale**: rejection just closes the proposal, so archive (or update) the memory from the settings page afterwards; an update reclassifies it and restarts the clock. Rolling back an approved review restores the pre-renewal timestamps.

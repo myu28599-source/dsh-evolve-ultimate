@@ -1,6 +1,6 @@
 # 增量交付记录
 
-## 增量 6（v2.0.1 去重提案卡死修复，2026-12-08）
+## 增量 6（去重提案卡死修复，2026-12-08，并入 v2.0.0）
 
 **症状**：`reflect_session` 调度任务成批 `failed`，`last_error` 全是 `evolve: memory not created (near-duplicate)`。同时库里堆着一批 `status='approved'` 但 `payload_json` 里没有 `_applied` 的提案——既不再被应用、也不会回到待批队列。生产库实测：63 条失败任务、219 条卡死提案，且这 219 条的标题**只有一种**（`重复错误：tool`）。
 

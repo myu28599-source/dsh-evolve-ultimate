@@ -7,7 +7,7 @@ const dbPath = process.argv[2];
 const write = process.argv.includes('--write');
 const db = new DatabaseSync(dbPath, { readOnly: !write });
 
-const NOTE = 'maintenance: stranded in approved by the pre-2.0.1 dedupe throw; retired without applying';
+const NOTE = 'maintenance: stranded in approved by the pre-fix dedupe throw (fix shipped in v2.0.0); retired without applying';
 
 const rows = db
   .prepare(
