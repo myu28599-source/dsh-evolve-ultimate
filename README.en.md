@@ -23,6 +23,8 @@
 
 ![Closed-loop overview](docs/images/hero-banner.png)
 
+In one sentence: dsh-evolve-ultimate is a DSH (DeepSeek Harness) plugin for DSH users who want the agent to remember facts, decisions, and lessons across sessions — and bring the relevant memories back on the first turn of a new session.
+
 **dsh-evolve-ultimate is a working self-maintenance layer for an Agent.** It writes project facts, pitfalls and decisions into one local SQLite database, brings relevant memories back on the *first turn* of the next session, and turns repeated work into skill drafts that only take effect after you approve them. What gets stored, changed or rejected is decided by deterministic rules; every change leaves an audit row and almost everything can be rolled back. It does not train a model, and it does not call a model for retrieval.
 
 ## When to use / when not to use
