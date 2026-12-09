@@ -1456,6 +1456,106 @@ window.__ModuleLoader__.load({
       return `${Math.floor(hours / 24)}d ${hours % 24}h`;
     };
 
+    /* ------------------------------------------------------------------ */
+    /* Floating ball: draggable, resizable, persisted.                     */
+    /*                                                                     */
+    /* Position/size are per-device UI preferences, so they live in        */
+    /* localStorage — deliberately NOT in the plugin config: writing a     */
+    /* config field goes through configEditor, which restarts the plugin   */
+    /* (see savePanelConfig), so persisting on every drag-end would        */
+    /* restart the plugin mid-conversation. localStorage survives          */
+    /* restarts and never touches the config. The ball's default spot is   */
+    /* the right edge, vertically centred — clear of the composer's        */
+    /* submit button, which the old bottom-right spot used to cover.       */
+    /* ------------------------------------------------------------------ */
+    const BALL_KEY = 'evolve-dock-ball';
+    const BALL_MIN_SIZE = 32;
+    const BALL_MAX_SIZE = 72;
+    const BALL_DEFAULT_SIZE = 44;
+    const BALL_MARGIN = 16;
+    const BALL_DRAG_THRESHOLD_PX = 4;
+
+    const viewportWidth = () => {
+      try {
+        return typeof window !== 'undefined' && Number.isFinite(window.innerWidth) ? window.innerWidth : null;
+      } catch {
+        return null;
+      }
+    };
+    const viewportHeight = () => {
+      try {
+        return typeof window !== 'undefined' && Number.isFinite(window.innerHeight) ? window.innerHeight : null;
+      } catch {
+        return null;
+      }
+    };
+
+    function clampBallSize(size) {
+      const n = Number(size);
+      if (!Number.isFinite(n)) return BALL_DEFAULT_SIZE;
+      return Math.min(BALL_MAX_SIZE, Math.max(BALL_MIN_SIZE, Math.round(n)));
+    }
+
+    function clampBallPosition(x, y, size, vw, vh) {
+      const s = clampBallSize(size);
+      const left = Number.isFinite(vw) ? Math.min(Math.max(0, x), Math.max(0, vw - s)) : Math.max(0, x);
+      const top = Number.isFinite(vh) ? Math.min(Math.max(0, y), Math.max(0, vh - s)) : Math.max(0, y);
+      return { x: left, y: top };
+    }
+
+    /** Default spot: right edge, vertically centred, clear of the submit button. */
+    function defaultBallPosition(vw, vh, size) {
+      const s = clampBallSize(size);
+      return {
+        x: Math.max(0, vw - s - BALL_MARGIN),
+        y: Math.max(0, Math.round(vh / 2 - s / 2)),
+      };
+    }
+
+    /** Pointer moved far enough to count as a drag (otherwise it is a tap). */
+    function dragMoved(dx, dy) {
+      return Math.hypot(dx, dy) >= BALL_DRAG_THRESHOLD_PX;
+    }
+
+    function readBallPrefs() {
+      try {
+        if (typeof localStorage === 'undefined') return null;
+        const raw = localStorage.getItem(BALL_KEY);
+        if (!raw) return null;
+        const parsed = JSON.parse(raw);
+        if (!parsed || typeof parsed !== 'object') return null;
+        const size = clampBallSize(parsed.size);
+        const x = parsed.x == null ? NaN : Number(parsed.x);
+        const y = parsed.y == null ? NaN : Number(parsed.y);
+        return { x: Number.isFinite(x) ? x : null, y: Number.isFinite(y) ? y : null, size };
+      } catch {
+        return null;
+      }
+    }
+
+    function writeBallPrefs(prefs) {
+      try {
+        if (typeof localStorage === 'undefined') return;
+        localStorage.setItem(BALL_KEY, JSON.stringify(prefs));
+      } catch {
+        /* storage unavailable (private mode, etc.): the ball still works */
+        /* for this session, it just will not remember its spot. */
+      }
+    }
+
+    /** First-render ball state: saved spot (clamped to this viewport), else the default. */
+    function initialBallState() {
+      const saved = readBallPrefs();
+      const size = clampBallSize(saved?.size);
+      const vw = viewportWidth();
+      const vh = viewportHeight();
+      if (saved && Number.isFinite(saved.x) && Number.isFinite(saved.y) && vw && vh) {
+        return { ...clampBallPosition(saved.x, saved.y, size, vw, vh), size };
+      }
+      if (vw && vh) return { ...defaultBallPosition(vw, vh, size), size };
+      return { x: null, y: null, size };
+    }
+
     /**
      * Conversation-page approval inbox. With nothing pending it idles as a
      * 44px floating ball (tap for the command chips); when proposals are
@@ -1476,6 +1576,12 @@ window.__ModuleLoader__.load({
       const [confirmId, setConfirmId] = React.useState(null);
       const [busyId, setBusyId] = React.useState(null);
       const [pollSeconds, setPollSeconds] = React.useState(60);
+      // Floating-ball placement (x/y are left/top px, null = default spot).
+      // These hooks come after the eight above so the existing hook order
+      // in the unit tests is unchanged.
+      const [ball, setBallState] = React.useState(initialBallState);
+      const dragRef = React.useRef(null);
+      const suppressClickRef = React.useRef(false);
       const lastTotalRef = React.useRef(0);
       const confirmTimerRef = React.useRef(null);
       const loadRef = React.useRef(null);
@@ -1528,6 +1634,56 @@ window.__ModuleLoader__.load({
         };
       }, [pollSeconds]);
 
+      // Floating-ball drag + resize, same pattern as prompt-whale: window
+      // pointermove/pointerup so a drag keeps tracking outside the ball,
+      // pointer events (not mouse events) so touch works too. A press under
+      // the 4px threshold is a tap, not a drag. Position/size persist to
+      // localStorage only when the pointer is released, never mid-drag.
+      React.useEffect(() => {
+        if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return undefined;
+        const onMove = (event) => {
+          const drag = dragRef.current;
+          if (!drag) return;
+          const dx = (event?.clientX ?? 0) - drag.startX;
+          const dy = (event?.clientY ?? 0) - drag.startY;
+          if (!drag.moved && !dragMoved(dx, dy)) return;
+          drag.moved = true;
+          let next;
+          if (drag.kind === 'move') {
+            const vw = viewportWidth();
+            const vh = viewportHeight();
+            const pos =
+              vw && vh
+                ? clampBallPosition(drag.originX + dx, drag.originY + dy, drag.originSize, vw, vh)
+                : { x: Math.max(0, drag.originX + dx), y: Math.max(0, drag.originY + dy) };
+            next = { ...pos, size: drag.originSize };
+          } else {
+            // Resize from the grip: grow/shrink with the larger axis, like prompt-whale.
+            next = { x: drag.originX, y: drag.originY, size: clampBallSize(Math.round(drag.originSize + Math.max(dx, dy))) };
+          }
+          drag.final = next;
+          setBallState(next);
+        };
+        const onUp = () => {
+          const drag = dragRef.current;
+          if (!drag) return;
+          dragRef.current = null;
+          if (!drag.moved) return;
+          if (drag.final) writeBallPrefs(drag.final);
+          // The pointerup after a drag must not also fire the ball's click.
+          suppressClickRef.current = true;
+          setTimeout(() => {
+            suppressClickRef.current = false;
+          }, 350);
+        };
+        window.addEventListener('pointermove', onMove);
+        window.addEventListener('pointerup', onUp);
+        return () => {
+          window.removeEventListener('pointermove', onMove);
+          window.removeEventListener('pointerup', onUp);
+        };
+      }, []);
+
       useHostTheme();
       ensureDockKeyframes();
 
@@ -1564,6 +1720,39 @@ window.__ModuleLoader__.load({
           });
       };
 
+      /** Begin a ball move ('move') or resize ('resize') drag from a pointerdown. */
+      const startBallDrag = (event, kind) => {
+        if (event && typeof event.preventDefault === 'function') event.preventDefault();
+        const vw = viewportWidth();
+        const vh = viewportHeight();
+        const origin =
+          ball.x == null || ball.y == null
+            ? vw && vh
+              ? defaultBallPosition(vw, vh, ball.size)
+              : { x: 0, y: 0 }
+            : { x: ball.x, y: ball.y };
+        dragRef.current = {
+          kind,
+          startX: event?.clientX ?? 0,
+          startY: event?.clientY ?? 0,
+          originX: origin.x,
+          originY: origin.y,
+          originSize: ball.size,
+          moved: false,
+          final: null,
+        };
+      };
+
+      /** Back to the default spot and size (right edge, centred, 44px). */
+      const resetBall = () => {
+        const vw = viewportWidth();
+        const vh = viewportHeight();
+        const size = BALL_DEFAULT_SIZE;
+        const next = vw && vh ? { ...defaultBallPosition(vw, vh, size), size } : { x: null, y: null, size };
+        setBallState(next);
+        writeBallPrefs(next);
+      };
+
       const chipsRow = (extra) =>
         h(
           'div',
@@ -1585,7 +1774,16 @@ window.__ModuleLoader__.load({
       if (proposals.length === 0 || !remindersOn) {
         if (showCommands) {
           return chipsRow(
-            h('button', { key: 'hide-commands', type: 'button', style: chipStyleFor('info'), onClick: () => setShowCommands(false) }, '收起'),
+            h(
+              'div',
+              { key: 'dock-commands-extra', style: { display: 'flex', gap: 6 } },
+              h('button', { key: 'hide-commands', type: 'button', style: chipStyleFor('info'), onClick: () => setShowCommands(false) }, '收起'),
+              h(
+                'button',
+                { key: 'reset-ball', type: 'button', style: chipStyleFor('info'), title: '把悬浮球放回右侧中间、恢复默认大小', onClick: resetBall },
+                '复位位置',
+              ),
+            ),
           );
         }
         // Reminders off keeps the legacy slim strip (command entry only, no
@@ -1599,39 +1797,94 @@ window.__ModuleLoader__.load({
             h('button', { key: 'show-commands', type: 'button', style: chipStyleFor('info'), onClick: () => setShowCommands(true) }, '命令'),
           );
         }
+        // Standby ball: draggable, resizable via its corner grip, and parked
+        // at the right edge, vertically centred, by default — the old
+        // bottom-right spot sat on top of the composer's submit button.
+        // No saved spot / unknown viewport falls back to CSS positioning
+        // (right edge, centred) instead of pixel coordinates.
+        const ballPositionStyle =
+          ball.x == null || ball.y == null
+            ? { right: BALL_MARGIN, top: '50%', transform: 'translateY(-50%)' }
+            : { left: ball.x, top: ball.y };
         return h(
           'div',
           { style: { display: 'flex', justifyContent: 'flex-end' }, 'data-evolve': 'dock' },
           h(
-            'button',
+            'div',
             {
-              key: 'dock-ball',
-              type: 'button',
-              title: 'Evolve 命令',
-              'aria-label': 'Evolve 命令',
+              key: 'dock-ball-wrap',
               style: {
                 position: 'fixed',
-                right: 16,
-                bottom: 84,
-                width: 44,
-                height: 44,
-                borderRadius: '50%',
-                border: `1px solid ${T.borderStrong}`,
-                background: T.bg2,
-                color: T.primary,
-                fontSize: 20,
-                fontWeight: 700,
-                lineHeight: '42px',
-                textAlign: 'center',
-                cursor: 'pointer',
-                padding: 0,
-                boxShadow: '0 4px 16px rgba(0,0,0,0.35)',
+                ...ballPositionStyle,
+                width: ball.size,
+                height: ball.size,
                 zIndex: 50,
                 animation: DOCK_ENTER,
               },
-              onClick: () => setShowCommands(true),
             },
-            'E',
+            h(
+              'button',
+              {
+                key: 'dock-ball',
+                type: 'button',
+                title: 'Evolve 命令（按住拖动可移动，右下角可调大小）',
+                'aria-label': 'Evolve 命令',
+                style: {
+                  width: '100%',
+                  height: '100%',
+                  borderRadius: '50%',
+                  border: `1px solid ${T.borderStrong}`,
+                  background: T.bg2,
+                  color: T.primary,
+                  fontSize: Math.max(14, Math.round(ball.size * 0.45)),
+                  fontWeight: 700,
+                  lineHeight: `${ball.size}px`,
+                  textAlign: 'center',
+                  cursor: 'grab',
+                  padding: 0,
+                  boxShadow: '0 4px 16px rgba(0,0,0,0.35)',
+                  touchAction: 'none',
+                  userSelect: 'none',
+                },
+                onPointerDown: (event) => startBallDrag(event, 'move'),
+                onClick: () => {
+                  if (suppressClickRef.current) return;
+                  setShowCommands(true);
+                },
+              },
+              'E',
+            ),
+            h(
+              'span',
+              {
+                key: 'dock-ball-grip',
+                role: 'button',
+                'aria-label': '调整悬浮球大小',
+                title: '拖动调整大小',
+                style: {
+                  position: 'absolute',
+                  right: -5,
+                  bottom: -5,
+                  width: 16,
+                  height: 16,
+                  borderRadius: '50%',
+                  border: `1px solid ${T.borderStrong}`,
+                  background: T.bg1,
+                  color: T.primarySoft,
+                  fontSize: 10,
+                  lineHeight: '14px',
+                  textAlign: 'center',
+                  cursor: 'nwse-resize',
+                  touchAction: 'none',
+                  userSelect: 'none',
+                },
+                onPointerDown: (event) => {
+                  if (event && typeof event.stopPropagation === 'function') event.stopPropagation();
+                  startBallDrag(event, 'resize');
+                },
+              },
+              '↘',
+            ),
           ),
         );
       }
@@ -1721,6 +1974,20 @@ window.__ModuleLoader__.load({
       // Pure helper, exposed for unit tests (the settings page itself uses
       // it through SettingsSection).
       visibleSettingsFields,
+      // Floating-ball geometry + persistence, exposed for unit tests.
+      dockBall: {
+        BALL_KEY,
+        BALL_MIN_SIZE,
+        BALL_MAX_SIZE,
+        BALL_DEFAULT_SIZE,
+        BALL_DRAG_THRESHOLD_PX,
+        clampBallSize,
+        clampBallPosition,
+        defaultBallPosition,
+        dragMoved,
+        readBallPrefs,
+        writeBallPrefs,
+      },
       apply(ctx) {
         ctx.slots.inject('settings.section', () =>
           ctx.slots.register({ name: 'settings.section', id: 'evolve', order: 60, label: 'Evolve' }, EvolveSettings),

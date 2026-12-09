@@ -263,8 +263,8 @@ test('client: the dock idles as a floating ball with nothing pending', () => {
     config: { 'composer.dockEnabled': true, 'reminders.enabled': true, 'reminders.dockPollSeconds': 60 },
   };
   // Dock hook order: dockEnabled, snapshot, loaded, showCommands, collapsed,
-  // confirmId, busyId, pollSeconds (then the theme hook's own state).
-  const states = [true, snapshot, true, false, false, null, null, 60];
+  // confirmId, busyId, pollSeconds, ball (then the theme hook's own state).
+  const states = [true, snapshot, true, false, false, null, null, 60, { x: 330, y: 400, size: 44 }];
   let hookIdx = 0;
   React.useState = (initial) => {
     const value = hookIdx < states.length ? states[hookIdx] : initial;
@@ -275,16 +275,135 @@ test('client: the dock idles as a floating ball with nothing pending', () => {
   try {
     const tree = Dock({ inputActions: { setDraft() {} } });
     assert.ok(tree, 'renders the ball');
-    const ball = (tree.children || []).find((child) => child && child.type === 'button');
+    const wrap = (tree.children || []).find((child) => child && child.type === 'div');
+    assert.ok(wrap, 'the ball sits in a positioned wrapper');
+    assert.equal(wrap.props.style.position, 'fixed');
+    assert.equal(wrap.props.style.left, 330, 'saved x is used');
+    assert.equal(wrap.props.style.top, 400, 'saved y is used');
+    assert.equal(wrap.props.style.width, 44);
+    assert.equal(wrap.props.style.height, 44);
+    const ball = (wrap.children || []).find((child) => child && child.type === 'button');
     assert.ok(ball, 'the ball is a button');
     assert.equal(ball.children[0], 'E');
-    assert.equal(ball.props.style.position, 'fixed');
-    assert.equal(ball.props.style.width, 44);
-    assert.equal(ball.props.style.height, 44);
     assert.equal(ball.props.style.borderRadius, '50%');
+    assert.equal(typeof ball.props.onPointerDown, 'function', 'the ball can be dragged');
+    const grip = (wrap.children || []).find((child) => child && child.props?.['aria-label'] === '调整悬浮球大小');
+    assert.ok(grip, 'the resize grip renders');
+    assert.equal(typeof grip.props.onPointerDown, 'function', 'the grip starts a resize drag');
   } finally {
     React.useState = originalUseState;
     React.useEffect = originalUseEffect;
+  }
+});
+
+test('client: the dock ball falls back to the right edge, centred, with no saved spot', () => {
+  const { registrations } = mount();
+  const Dock = find(registrations, 'conversation.composer.dock').component;
+  const originalUseState = React.useState;
+  const originalUseEffect = React.useEffect;
+  const snapshot = {
+    ok: true,
+    proposals: [],
+    reminders: { total: 0, overdueCount: 0, escalated: false },
+    config: { 'composer.dockEnabled': true, 'reminders.enabled': true, 'reminders.dockPollSeconds': 60 },
+  };
+  const states = [true, snapshot, true, false, false, null, null, 60, { x: null, y: null, size: 44 }];
+  let hookIdx = 0;
+  React.useState = (initial) => {
+    const value = hookIdx < states.length ? states[hookIdx] : initial;
+    hookIdx += 1;
+    return [value, () => {}];
+  };
+  React.useEffect = () => {};
+  try {
+    const tree = Dock({ inputActions: { setDraft() {} } });
+    const wrap = (tree.children || []).find((child) => child && child.type === 'div');
+    assert.ok(wrap, 'the ball wrapper renders');
+    assert.equal(wrap.props.style.right, 16, 'default spot hugs the right edge');
+    assert.equal(wrap.props.style.top, '50%', 'default spot is vertically centred');
+    assert.equal(wrap.props.style.bottom, undefined, 'never parked over the submit button');
+  } finally {
+    React.useState = originalUseState;
+    React.useEffect = originalUseEffect;
+  }
+});
+
+test('client: the dock command row offers a ball reset', () => {
+  const { registrations } = mount();
+  const Dock = find(registrations, 'conversation.composer.dock').component;
+  const originalUseState = React.useState;
+  const originalUseEffect = React.useEffect;
+  const snapshot = {
+    ok: true,
+    proposals: [],
+    reminders: { total: 0, overdueCount: 0, escalated: false },
+    config: { 'composer.dockEnabled': true, 'reminders.enabled': true, 'reminders.dockPollSeconds': 60 },
+  };
+  // showCommands open (index 3).
+  const states = [true, snapshot, true, true, false, null, null, 60, { x: 330, y: 400, size: 44 }];
+  let hookIdx = 0;
+  React.useState = (initial) => {
+    const value = hookIdx < states.length ? states[hookIdx] : initial;
+    hookIdx += 1;
+    return [value, () => {}];
+  };
+  React.useEffect = () => {};
+  try {
+    const tree = Dock({ inputActions: { setDraft() {} } });
+    const text = JSON.stringify(tree);
+    assert.match(text, /复位位置/);
+    assert.match(text, /收起/);
+  } finally {
+    React.useState = originalUseState;
+    React.useEffect = originalUseEffect;
+  }
+});
+
+test('client: dock ball geometry helpers clamp, centre and detect drags', () => {
+  const module = captured[0].factory(requireFn);
+  const ball = module.dockBall;
+  assert.ok(ball, 'dockBall helpers are exposed');
+  assert.equal(ball.clampBallSize(20), 32, 'below the minimum clamps up');
+  assert.equal(ball.clampBallSize(44), 44);
+  assert.equal(ball.clampBallSize(100), 72, 'above the maximum clamps down');
+  assert.equal(ball.clampBallSize('nope'), 44, 'a non-number falls back to the default');
+  assert.deepEqual(ball.clampBallPosition(-10, -5, 44, 390, 844), { x: 0, y: 0 });
+  assert.deepEqual(ball.clampBallPosition(999, 999, 44, 390, 844), { x: 346, y: 800 });
+  assert.deepEqual(ball.clampBallPosition(100, 200, 44, 390, 844), { x: 100, y: 200 });
+  assert.deepEqual(ball.defaultBallPosition(390, 844, 44), { x: 330, y: 400 }, 'right edge, vertically centred');
+  assert.equal(ball.dragMoved(3, 0), false, 'under 4px is a tap');
+  assert.equal(ball.dragMoved(4, 0), true);
+  assert.equal(ball.dragMoved(2, 2), false);
+  assert.equal(ball.dragMoved(3, 3), true);
+});
+
+test('client: dock ball prefs round-trip through storage and reject bad data', () => {
+  const module = captured[0].factory(requireFn);
+  const ball = module.dockBall;
+  const store = {};
+  const originalStorage = globalThis.localStorage;
+  globalThis.localStorage = {
+    getItem: (key) => (key in store ? store[key] : null),
+    setItem: (key, value) => {
+      store[key] = String(value);
+    },
+    removeItem: (key) => {
+      delete store[key];
+    },
+  };
+  try {
+    assert.equal(ball.readBallPrefs(), null, 'nothing saved yet');
+    ball.writeBallPrefs({ x: 330, y: 400, size: 44 });
+    assert.deepEqual(ball.readBallPrefs(), { x: 330, y: 400, size: 44 });
+    ball.writeBallPrefs({ x: 10, y: 20, size: 999 });
+    assert.deepEqual(ball.readBallPrefs(), { x: 10, y: 20, size: 72 }, 'oversize clamps on read');
+    store[ball.BALL_KEY] = '{not json';
+    assert.equal(ball.readBallPrefs(), null, 'corrupt data is ignored');
+    store[ball.BALL_KEY] = JSON.stringify({ x: 'far', y: null, size: 44 });
+    assert.deepEqual(ball.readBallPrefs(), { x: null, y: null, size: 44 }, 'bad coordinates fall back to the default spot');
+  } finally {
+    if (originalStorage === undefined) delete globalThis.localStorage;
+    else globalThis.localStorage = originalStorage;
   }
 });
 
