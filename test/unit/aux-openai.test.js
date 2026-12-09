@@ -38,13 +38,18 @@ test('aux-openai: resolveAuxApiKey prefers the panel key, then the named env var
 });
 
 test('aux-openai: normalizeConfig cleans transport and api fields', () => {
+  // A bogus transport with the default agnes provider migrates to the agnes
+  // preset (direct transport), it is not kept as a host setup.
   const cfg = auxCfg({ transport: 'bogus', apiBase: ' https://x.example/v1/// ', apiKey: '  k  ', apiKeyEnv: '  E  ' });
-  assert.equal(cfg.auxModel.transport, 'host', 'unknown transport falls back to host');
+  assert.equal(cfg.auxModel.mode, 'agnes');
+  assert.equal(cfg.auxModel.transport, 'openai', 'the agnes preset always uses the direct transport');
   assert.equal(cfg.auxModel.apiBase, 'https://x.example/v1', 'trailing slashes are stripped');
   assert.equal(cfg.auxModel.apiKey, 'k');
   assert.equal(cfg.auxModel.apiKeyEnv, 'E');
   assert.equal(auxCfg().auxModel.transport, 'openai');
-  assert.equal(normalizeConfig({}).auxModel.transport, 'host');
+  assert.equal(auxCfg().auxModel.mode, 'custom', 'an explicit openai transport means custom mode');
+  assert.equal(normalizeConfig({}).auxModel.transport, 'openai');
+  assert.equal(normalizeConfig({}).auxModel.mode, 'agnes');
 });
 
 test('aux-openai: the stream posts an OpenAI-shaped request and collectStream reads text + usage', async () => {
@@ -122,8 +127,47 @@ test('aux-openai: testAuxConnection reports ok/latency and structured failures',
   assert.match(failed.error, /401/);
   assert.ok(!failed.error.includes(KEY));
 
-  const host = await testAuxConnection({ cfg: normalizeConfig({}), env: {}, fetchFn: okFetch });
-  assert.equal(host.ok, false, 'host transport has nothing to test');
+  const host = await testAuxConnection({ cfg: normalizeConfig({ auxModel: { mode: 'host' } }), env: {}, fetchFn: okFetch });
+  assert.equal(host.ok, false, 'host mode has nothing to test');
+  assert.match(host.error, /没有可测试的自定义 API/);
+});
+
+test('aux-openai: testAuxConnection in agnes mode hits the preset address and model', async () => {
+  const seen = [];
+  const fetchFn = async (url, init) => {
+    seen.push({ url, init });
+    return jsonResponse({ choices: [{ message: { content: 'pong' } }] });
+  };
+  const cfg = normalizeConfig({ auxModel: { mode: 'agnes', apiKey: KEY } });
+  const ok = await testAuxConnection({ cfg, env: {}, fetchFn });
+  assert.equal(ok.ok, true);
+  assert.equal(ok.model, 'agnes-3.0-flash');
+  assert.equal(seen.length, 1);
+  assert.equal(seen[0].url, 'https://apihub.agnes-ai.com/v1/chat/completions', 'agnes mode fills the preset address');
+  assert.equal(JSON.parse(seen[0].init.body).model, 'agnes-3.0-flash');
+
+  const noKey = await testAuxConnection({ cfg: normalizeConfig({ auxModel: { mode: 'agnes' } }), env: {}, fetchFn });
+  assert.equal(noKey.ok, false);
+  assert.match(noKey.error, /未配置 API Key/);
+  assert.equal(seen.length, 1, 'no request is made without a key');
+});
+
+test('aux-openai: testAuxConnection in custom mode still requires address and model', async () => {
+  const okFetch = async () => jsonResponse({ choices: [{ message: { content: 'pong' } }] });
+  const noBase = await testAuxConnection({
+    cfg: normalizeConfig({ auxModel: { mode: 'custom', model: 'my-model', apiKey: KEY } }),
+    env: {},
+    fetchFn: okFetch,
+  });
+  assert.equal(noBase.ok, false);
+  assert.match(noBase.error, /未填写 API 地址/);
+  const noModel = await testAuxConnection({
+    cfg: normalizeConfig({ auxModel: { mode: 'custom', apiBase: 'https://api.example.com/v1', apiKey: KEY } }),
+    env: {},
+    fetchFn: okFetch,
+  });
+  assert.equal(noModel.ok, false);
+  assert.match(noModel.error, /未填写模型名/);
 });
 
 test('aux-openai: panel masks the stored key, ignores a returned mask, and aux-test uses the live config', async () => {

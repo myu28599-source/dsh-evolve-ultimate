@@ -159,9 +159,9 @@ C. 观测路径（工具结果返回后）
       config:
         enabled: true
         auxModel:
+          mode: agnes # 直连 Agnes（地址/模型预填，只填 Key）；host=宿主主模型；custom=自填地址
           provider: agnes
-          model: agnes-2.5-flash
-          fallbackModel: agnes-3.0-flash
+          model: agnes-3.0-flash
         # 其余见第 5 节
 ```
 
@@ -576,7 +576,7 @@ COMMIT
 | | `inject.maxItems` | int=8 | 单次最多条数 |
 | | `inject.tiers` | `[{at:0.7,keep:0.6},{at:0.9,keep:0.35},{at:1,keep:0.15}]` | 三档降级：超预算按比例截断正文并保留标题 |
 | | `inject.stablePrefix` | bool=true | 内容 hash 稳定排序（保护 prompt cache） |
-| 精读 | `auxModel` | 字符串 `agnes/agnes-3.0-flash`，或 `{provider, model}` 对象；留空 → 主模型 | 精读模型（**无第二模型回退**） |
+| 精读 | `auxModel` | `{mode: 'agnes' \| 'host' \| 'custom'}`；agnes 直连 Agnes（地址/模型预填，只填 Key），host 用宿主当前主模型（请求不带 provider/model），custom 全自填；老简写 `agnes/agnes-3.0-flash` 仍可用，会迁移到 agnes 预设 | 精读模型（**无第二模型回退**） |
 | | `auxFallback` | `'deterministic'`（唯一支持值） | 限流/失败一律退回确定性 RRF，不依赖另一个免费模型 |
 | | `auxRateLimitRpm` / `auxModel.rpm` | 10 | 保守频控；`burst` 默认 3 |
 | | `auxModel.maxCandidates` | int=60（上限 120） | 送精读的候选数 |
@@ -727,7 +727,7 @@ COMMIT
 | # | 决策 | 我的建议 | 备选 |
 |---|---|---|---|
 | Q1 | 存储引擎 | `node:sqlite`（已实测 FTS5），不引 better-sqlite3 | 若你要求可换 better-sqlite3（要原生编译） |
-| Q2 | 精读模型 | `auxModel: agnes/agnes-3.0-flash` + `auxFallback: deterministic` + `auxRateLimitRpm: 10`，并补 `llm-pi-ai` providers 声明（`agnes-3.0-flash` 需先声明） | 精读默认关（只做 0-token 召回） |
+| Q2 | 精读模型 | `auxModel.mode: 'agnes'`（直连 Agnes，`auxFallback: deterministic` + `auxRateLimitRpm: 10`；host 模式仍走 `llm.stream`，不需 providers 声明） | 精读默认关（只做 0-token 召回） |
 | Q3 | 审批默认档 | `lowRiskAuto=false`（低风险也留痕，只是批量一键批） | 低风险全自动 |
 | Q4 | 工具输出压缩默认 | 关（零侵入），需要时开 | 默认开（省 token 但改模型可见内容） |
 | Q5 | 同步 | 默认关，后端先只做 `git`（本地私有仓库），WebDAV 留后 | 现在就两条都做 |

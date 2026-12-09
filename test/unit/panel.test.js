@@ -53,6 +53,14 @@ test('panel: the composer dock switch is writable through the settings whitelist
   assert.equal(sanitizeConfigPatch({ 'composer.dockEnabled': 'yes' }), null, 'wrong type is dropped');
 });
 
+test('panel: the aux mode switch is writable through the settings whitelist', () => {
+  assert.deepEqual(sanitizeConfigPatch({ 'auxModel.mode': 'host' }), { auxModel: { mode: 'host' } });
+  assert.deepEqual(sanitizeConfigPatch({ 'auxModel.mode': 'custom' }), { auxModel: { mode: 'custom' } });
+  assert.deepEqual(sanitizeConfigPatch({ 'auxModel.mode': 'agnes' }), { auxModel: { mode: 'agnes' } });
+  assert.equal(sanitizeConfigPatch({ 'auxModel.mode': 'bogus' }), null, 'an unknown mode is dropped');
+  assert.equal(sanitizeConfigPatch({ 'auxModel.mode': '' }), null, 'an empty mode is dropped');
+});
+
 test('panel: native skill discovery switch is writable through the settings whitelist', () => {
   assert.deepEqual(sanitizeConfigPatch({ 'nativeSkills.enabled': false }), {
     nativeSkills: { enabled: false },

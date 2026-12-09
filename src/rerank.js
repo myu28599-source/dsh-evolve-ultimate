@@ -54,6 +54,13 @@ export function parseRanking(text, allowedIds) {
   return order;
 }
 
+/** Provider/model identity for an aux request. Host mode omits both so the
+ * DSH host resolves its current main model; agnes/custom pass them through. */
+export function auxRequestIdentity(cfg) {
+  if (cfg?.auxModel?.mode === 'host') return {};
+  return { provider: cfg.auxModel.provider, model: cfg.auxModel.model };
+}
+
 /** Drain an async iterable of StreamChunks into text + usage. */
 export async function collectStream(stream, options) {
   let text = '';
@@ -110,8 +117,7 @@ export async function readCandidates({
   const result = await runWithPolicy(
     async () => {
       const { text, usage } = await collectStream(stream, {
-        provider: cfg.auxModel.provider,
-        model: cfg.auxModel.model,
+        ...auxRequestIdentity(cfg),
         system: request.system,
         messages: request.messages,
         temperature: cfg.auxModel.temperature,
@@ -249,8 +255,7 @@ export async function draftSkillWithAux({
   const result = await runWithPolicy(
     async () => {
       const { text, usage } = await collectStream(stream, {
-        provider: cfg.auxModel.provider,
-        model: cfg.auxModel.model,
+        ...auxRequestIdentity(cfg),
         system: DRAFT_SYSTEM,
         messages: [{ role: 'user', content: [{ type: 'text', text: prompt }] }],
         temperature: cfg.auxModel.temperature,
@@ -309,8 +314,7 @@ export async function summarizePitfallWithAux({ sample, count = null, cfg, strea
   const result = await runWithPolicy(
     async () => {
       const { text, usage } = await collectStream(stream, {
-        provider: cfg.auxModel.provider,
-        model: cfg.auxModel.model,
+        ...auxRequestIdentity(cfg),
         system: PITFALL_SYSTEM,
         messages: [{ role: 'user', content: [{ type: 'text', text: prompt }] }],
         temperature: cfg.auxModel.temperature,

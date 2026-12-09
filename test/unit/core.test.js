@@ -34,10 +34,13 @@ test('config: hard cap is never below the budget', () => {
   assert.equal(cfg.inject.hardCapChars, 3000);
 });
 
-test('config: auxModel defaults to agnes-3.0-flash at 10 RPM with a deterministic fallback', () => {
+test('config: auxModel defaults to the agnes preset at 10 RPM with a deterministic fallback', () => {
   const cfg = normalizeConfig({});
+  assert.equal(cfg.auxModel.mode, 'agnes');
   assert.equal(cfg.auxModel.provider, 'agnes');
   assert.equal(cfg.auxModel.model, 'agnes-3.0-flash');
+  assert.equal(cfg.auxModel.transport, 'openai');
+  assert.equal(cfg.auxModel.apiBase, 'https://apihub.agnes-ai.com/v1');
   assert.equal(cfg.auxModel.rpm, 10);
   assert.equal(cfg.auxModel.burst, 3);
   assert.equal(cfg.auxModel.fallback, 'deterministic');
@@ -50,18 +53,63 @@ test('config: `auxModel: provider/model` shorthand and flat aux keys are accepte
     auxFallback: 'deterministic',
     auxRateLimitRpm: 10,
   });
+  assert.equal(cfg.auxModel.mode, 'agnes', 'the agnes shorthand migrates to the agnes preset');
   assert.equal(cfg.auxModel.provider, 'agnes');
   assert.equal(cfg.auxModel.model, 'agnes-3.0-flash');
   assert.equal(cfg.auxModel.rpm, 10);
   assert.equal(cfg.auxModel.fallback, 'deterministic');
-  assert.equal(normalizeConfig({ auxModel: 'some-model' }).auxModel.provider, 'agnes');
-  assert.equal(normalizeConfig({ auxModel: 'some-model' }).auxModel.model, 'some-model');
+  // A bare model name has no provider to infer from, so it lands on the
+  // agnes preset and the preset model wins.
+  assert.equal(normalizeConfig({ auxModel: 'some-model' }).auxModel.mode, 'agnes');
+  assert.equal(normalizeConfig({ auxModel: 'some-model' }).auxModel.model, 'agnes-3.0-flash');
   assert.equal(normalizeConfig({ auxRateLimitRpm: 0 }).auxModel.rpm, 10, 'invalid rates fall back to 10');
+});
+
+test('config: auxModel mode is inferred from transport/provider, explicit mode wins', () => {
+  // host + agnes -> agnes preset (address filled, key kept when given)
+  const legacy = normalizeConfig({ auxModel: { transport: 'host', provider: 'agnes', model: 'agnes-3.0-flash' } });
+  assert.equal(legacy.auxModel.mode, 'agnes');
+  assert.equal(legacy.auxModel.transport, 'openai');
+  assert.equal(legacy.auxModel.apiBase, 'https://apihub.agnes-ai.com/v1');
+  const legacyKey = normalizeConfig({
+    auxModel: { transport: 'host', provider: 'agnes', apiBase: 'https://api.agnes-ai.cn/v1', apiKey: 'sk-kept' },
+  });
+  assert.equal(legacyKey.auxModel.mode, 'agnes');
+  assert.equal(legacyKey.auxModel.apiBase, 'https://api.agnes-ai.cn/v1', 'an explicit apiBase is kept');
+  assert.equal(legacyKey.auxModel.apiKey, 'sk-kept', 'an explicit apiKey is kept');
+
+  // openai transport -> custom (nothing pre-filled)
+  const custom = normalizeConfig({
+    auxModel: { transport: 'openai', apiBase: 'https://api.example.com/v1', apiKey: 'sk-x', model: 'my-model', provider: 'mine' },
+  });
+  assert.equal(custom.auxModel.mode, 'custom');
+  assert.equal(custom.auxModel.transport, 'openai');
+  assert.equal(custom.auxModel.apiBase, 'https://api.example.com/v1');
+  assert.equal(custom.auxModel.model, 'my-model');
+  const customBlank = normalizeConfig({ auxModel: { transport: 'openai' } });
+  assert.equal(customBlank.auxModel.mode, 'custom');
+  assert.equal(customBlank.auxModel.apiBase, '', 'custom mode never pre-fills an address');
+  assert.equal(customBlank.auxModel.model, '', 'custom mode never pre-fills a model');
+
+  // host + a non-agnes provider -> host (provider/model are dropped: the
+  // host resolves its own current main model)
+  const host = normalizeConfig({ auxModel: { transport: 'host', provider: 'deepseek', model: 'deepseek-chat' } });
+  assert.equal(host.auxModel.mode, 'host');
+  assert.equal(host.auxModel.transport, 'host');
+  assert.equal(host.auxModel.provider, '');
+  assert.equal(host.auxModel.model, '');
+
+  // An explicit mode beats the inference from transport/provider.
+  assert.equal(normalizeConfig({ auxModel: { mode: 'host', transport: 'openai', provider: 'agnes' } }).auxModel.mode, 'host');
+  assert.equal(normalizeConfig({ auxModel: { mode: 'custom', transport: 'host', provider: 'agnes' } }).auxModel.mode, 'custom');
+  assert.equal(normalizeConfig({ auxModel: { mode: 'bogus', transport: 'host', provider: 'agnes' } }).auxModel.mode, 'agnes', 'an invalid mode falls back to inference');
 });
 
 test('config: auxModel auto-enables only when a model is configured', () => {
   assert.equal(normalizeConfig({}).auxModel.enabled, true);
-  assert.equal(normalizeConfig({ auxModel: { model: '' } }).auxModel.enabled, false);
+  // Host mode has no model of its own, so 'auto' still means on.
+  assert.equal(normalizeConfig({ auxModel: { mode: 'host' } }).auxModel.enabled, true);
+  assert.equal(normalizeConfig({ auxModel: { mode: 'custom', model: '' } }).auxModel.enabled, false);
 });
 
 test('config: scheduler accepts snake_case and camelCase spellings', () => {

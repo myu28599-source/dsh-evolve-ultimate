@@ -13,11 +13,15 @@
  * routes. Every mutation reuses the Host-side gate (proposal approval, pin
  * protection, config editor), so this file never decides anything on its own.
  *
- * Visual language: the dark "control room" palette used by the repo's
- * diagrams — deep blue-violet gradient canvas, translucent blue-bordered
- * cards, gradient section numbers, and green/amber/red risk tones. Colours
- * are self-contained (light text on dark surfaces) so the panel stays
- * readable regardless of the host's light/dark theme.
+ * Visual language: the "control room" palette used by the repo's diagrams —
+ * deep blue-violet gradient canvas, translucent blue-bordered cards,
+ * gradient section numbers, and green/amber/red risk tones. The panel
+ * follows the DSH host theme: it reads `body[data-ds-dark-theme]` (with a
+ * MutationObserver) and falls back to `prefers-color-scheme`, defaulting to
+ * dark. Every colour below lives in one of the two token sets; components
+ * read the current set through the module-level `T`, which `useHostTheme()`
+ * swaps on theme change (style objects are functions of `T`, evaluated at
+ * render time).
  */
 window.__ModuleLoader__.load({
   id: 'dsh-evolve-ultimate',
@@ -30,9 +34,11 @@ window.__ModuleLoader__.load({
     const CONFIG_ROUTE = '/_dsh/evolve-ultimate/config';
 
     /* ------------------------------------------------------------------ */
-    /* theme tokens — self-contained dark palette (mirrors docs/images/*)   */
+    /* theme tokens — dark set mirrors docs/images/*; light set follows    */
+    /* the host theme. `T` always points at the active set (see            */
+    /* useHostTheme below); style objects are functions of `T`.            */
     /* ------------------------------------------------------------------ */
-    const T = {
+    const T_DARK = {
       bg0: '#0b1020',
       bg1: '#111936',
       bg2: '#1b2748',
@@ -42,12 +48,14 @@ window.__ModuleLoader__.load({
       borderStrong: 'rgba(125,211,252,0.55)',
       primary: '#7dd3fc',
       primarySoft: '#93c5fd',
+      primaryBg: 'rgba(91,141,239,0.16)',
       accent: '#a855f7',
       accentSoft: '#d8b4fe',
       text: '#ffffff',
       textSoft: '#dbe4ff',
       secondary: '#a9b6d8',
       muted: '#6f7fa8',
+      onAccent: '#ffffff',
       ok: '#7ee2a0',
       okBorder: '#2f9e44',
       okBg: '#0f2a1c',
@@ -58,11 +66,148 @@ window.__ModuleLoader__.load({
       errorBorder: '#e5484d',
       errorBg: '#3a1418',
       idle: '#93c5fd',
+      gradBg: 'linear-gradient(135deg,#0b1020 0%,#151a3a 100%)',
+      gradHead: 'linear-gradient(90deg,#5b8def 0%,#a855f7 100%)',
     };
-    const GRAD_BG = 'linear-gradient(135deg,#0b1020 0%,#151a3a 100%)';
-    const GRAD_HEAD = 'linear-gradient(90deg,#5b8def 0%,#a855f7 100%)';
+    const T_LIGHT = {
+      bg0: '#f6f7fb',
+      bg1: '#ffffff',
+      bg2: '#edf0f7',
+      bg3: '#e6eaf5',
+      border: 'rgba(37,99,235,0.35)',
+      borderSoft: 'rgba(37,99,235,0.18)',
+      borderStrong: 'rgba(37,99,235,0.55)',
+      primary: '#1d4ed8',
+      primarySoft: '#2563eb',
+      primaryBg: 'rgba(37,99,235,0.12)',
+      accent: '#7c3aed',
+      accentSoft: '#6d28d9',
+      text: '#1a2333',
+      textSoft: '#2c3a56',
+      secondary: '#4d5c7d',
+      muted: '#6d7c9c',
+      onAccent: '#ffffff',
+      ok: '#15803d',
+      okBorder: '#16a34a',
+      okBg: '#dcfce7',
+      warn: '#b45309',
+      warnBorder: '#d97706',
+      warnBg: '#fef3c7',
+      error: '#b91c1c',
+      errorBorder: '#dc2626',
+      errorBg: '#fee2e2',
+      idle: '#2563eb',
+      gradBg: 'linear-gradient(135deg,#f6f7fb 0%,#e9edf8 100%)',
+      gradHead: 'linear-gradient(90deg,#2563eb 0%,#7c3aed 100%)',
+    };
+    /* Current token set; swapped by useHostTheme() when the host theme flips. */
+    let T = T_DARK;
+    const GRAD_BG = () => T.gradBg;
+    const GRAD_HEAD = () => T.gradHead;
 
-    const PANEL = {
+    /** Host theme, most reliable source first: `body[data-ds-dark-theme]`,
+     * then `prefers-color-scheme`, then dark (the historical default). */
+    function readHostTheme() {
+      try {
+        if (typeof document !== 'undefined' && document.body && typeof document.body.getAttribute === 'function') {
+          const attr = document.body.getAttribute('data-ds-dark-theme');
+          if (attr !== null && attr !== undefined && attr !== '') {
+            return attr === 'false' || attr === '0' ? 'light' : 'dark';
+          }
+        }
+      } catch {
+        /* fall through to the next source */
+      }
+      try {
+        if (typeof window !== 'undefined' && window.matchMedia) {
+          return window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+        }
+      } catch {
+        /* fall through to the default */
+      }
+      return 'dark';
+    }
+
+    /**
+     * Follow the host theme and keep `T` in sync for this render. The
+     * MutationObserver watches the body's theme attribute; the media query
+     * covers hosts that do not set the attribute. The ref guard means the
+     * effect never calls setState when nothing changed (and never calls it
+     * synchronously in a test shim that runs effects during render).
+     */
+    function useHostTheme() {
+      const themeRef = React.useRef('dark');
+      const [theme, setTheme] = React.useState(readHostTheme);
+      React.useEffect(() => {
+        const apply = () => {
+          const next = readHostTheme();
+          if (next !== themeRef.current) {
+            themeRef.current = next;
+            T = next === 'light' ? T_LIGHT : T_DARK;
+            setTheme(next);
+          }
+        };
+        apply();
+        let observer = null;
+        try {
+          if (typeof MutationObserver !== 'undefined' && typeof document !== 'undefined' && document.body) {
+            observer = new MutationObserver(apply);
+            observer.observe(document.body, { attributes: true, attributeFilter: ['data-ds-dark-theme'] });
+          }
+        } catch {
+          /* observer unavailable; the media query still covers changes */
+        }
+        let mq = null;
+        let onChange = null;
+        try {
+          if (typeof window !== 'undefined' && window.matchMedia) {
+            mq = window.matchMedia('(prefers-color-scheme: light)');
+            onChange = () => apply();
+            if (typeof mq.addEventListener === 'function') mq.addEventListener('change', onChange);
+            else if (typeof mq.addListener === 'function') mq.addListener(onChange);
+          }
+        } catch {
+          /* media listener unavailable */
+        }
+        return () => {
+          try {
+            if (observer) observer.disconnect();
+          } catch {
+            /* already gone */
+          }
+          try {
+            if (mq && onChange) {
+              if (typeof mq.removeEventListener === 'function') mq.removeEventListener('change', onChange);
+              else if (typeof mq.removeListener === 'function') mq.removeListener(onChange);
+            }
+          } catch {
+            /* already gone */
+          }
+        };
+      }, []);
+      T = theme === 'light' ? T_LIGHT : T_DARK;
+      return theme;
+    }
+
+    /* Dock enter animation keyframes, injected once; inline styles cannot
+     * declare @keyframes, and a missing sheet simply means no animation. */
+    let dockKeyframesInjected = false;
+    function ensureDockKeyframes() {
+      if (dockKeyframesInjected) return;
+      try {
+        if (typeof document === 'undefined' || !document.head) return;
+        const style = document.createElement('style');
+        style.textContent =
+          '@keyframes evolve-dock-in { from { opacity: 0; transform: translateY(8px) scale(0.96); } to { opacity: 1; transform: none; } }';
+        document.head.appendChild(style);
+        dockKeyframesInjected = true;
+      } catch {
+        /* no DOM to inject into (tests); the dock renders without animation */
+      }
+    }
+    const DOCK_ENTER = 'evolve-dock-in 220ms ease';
+
+    const PANEL = () => ({
       fontFamily: 'inherit',
       fontSize: 13,
       color: T.text,
@@ -71,11 +216,11 @@ window.__ModuleLoader__.load({
       gap: 14,
       padding: 16,
       borderRadius: 16,
-      background: GRAD_BG,
+      background: GRAD_BG(),
       border: `1px solid ${T.borderSoft}`,
       maxWidth: 980,
-    };
-    const CARD = {
+    });
+    const CARD = () => ({
       border: `1px solid ${T.border}`,
       borderRadius: 12,
       background: T.bg1,
@@ -84,10 +229,10 @@ window.__ModuleLoader__.load({
       flexDirection: 'column',
       gap: 10,
       boxShadow: '0 2px 14px rgba(0,0,0,0.28)',
-    };
+    });
     const ROW = { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' };
     const GRID = { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(100px, 1fr))', gap: 8 };
-    const BTN = {
+    const BTN = () => ({
       font: 'inherit',
       fontSize: 12,
       lineHeight: '20px',
@@ -99,9 +244,9 @@ window.__ModuleLoader__.load({
       cursor: 'pointer',
       whiteSpace: 'nowrap',
       fontWeight: 500,
-    };
-    const BTN_PRIMARY = { ...BTN, borderColor: T.primary, color: T.primary, background: 'rgba(91,141,239,0.16)' };
-    const INPUT = {
+    });
+    const BTN_PRIMARY = () => ({ ...BTN(), borderColor: T.primary, color: T.primary, background: T.primaryBg });
+    const INPUT = () => ({
       font: 'inherit',
       fontSize: 12,
       lineHeight: '20px',
@@ -111,10 +256,10 @@ window.__ModuleLoader__.load({
       background: T.bg0,
       color: T.text,
       minWidth: 120,
-    };
-    const MUTED = { color: T.secondary, fontSize: 12 };
-    const SECTION_TITLE = { fontSize: 15, fontWeight: 600, margin: 0, color: T.text };
-    const TABLE_ROW = {
+    });
+    const MUTED = () => ({ color: T.secondary, fontSize: 12 });
+    const SECTION_TITLE = () => ({ fontSize: 15, fontWeight: 600, margin: 0, color: T.text });
+    const TABLE_ROW = () => ({
       display: 'grid',
       gridTemplateColumns: 'minmax(0, 1fr) auto',
       gap: 8,
@@ -123,9 +268,9 @@ window.__ModuleLoader__.load({
       borderRadius: 8,
       background: T.bg2,
       border: `1px solid ${T.borderSoft}`,
-    };
+    });
     const FONT_MONO = 'Consolas, ui-monospace, SFMono-Regular, Menlo, monospace';
-    const CODE = { color: T.primary, background: T.bg0, padding: '1px 5px', borderRadius: 4, fontFamily: FONT_MONO };
+    const CODE = () => ({ color: T.primary, background: T.bg0, padding: '1px 5px', borderRadius: 4, fontFamily: FONT_MONO });
 
     function fmtTime(ms) {
       if (!ms) return '—';
@@ -157,8 +302,8 @@ window.__ModuleLoader__.load({
             width: 22,
             height: 22,
             borderRadius: '50%',
-            background: GRAD_HEAD,
-            color: '#ffffff',
+            background: GRAD_HEAD(),
+            color: T.onAccent,
             fontSize: 11,
             fontWeight: 700,
             display: 'inline-flex',
@@ -172,16 +317,20 @@ window.__ModuleLoader__.load({
     }
 
     function SectionHead({ n, children, tail }) {
-      return h('div', { style: ROW }, h(SectionNo, { n }), h('h3', { style: SECTION_TITLE }, children), tail);
+      return h('div', { style: ROW }, h(SectionNo, { n }), h('h3', { style: SECTION_TITLE() }, children), tail);
     }
 
-    const BADGE_TONES = {
-      [T.ok]: { bg: T.okBg, border: T.okBorder },
-      [T.warn]: { bg: T.warnBg, border: T.warnBorder },
-      [T.error]: { bg: T.errorBg, border: T.errorBorder },
-    };
+    function badgeTone(color) {
+      return (
+        {
+          [T.ok]: { bg: T.okBg, border: T.okBorder },
+          [T.warn]: { bg: T.warnBg, border: T.warnBorder },
+          [T.error]: { bg: T.errorBg, border: T.errorBorder },
+        }[color] || { bg: 'transparent', border: T.borderStrong }
+      );
+    }
     function Badge(props) {
-      const tone = BADGE_TONES[props.color] || { bg: 'transparent', border: T.borderStrong };
+      const tone = badgeTone(props.color);
       return h(
         'span',
         {
@@ -380,7 +529,7 @@ window.__ModuleLoader__.load({
       const counts = state.counts || {};
       return h(
         'div',
-        { style: CARD },
+        { style: CARD() },
         h(
           SectionHead,
           {
@@ -424,8 +573,8 @@ window.__ModuleLoader__.load({
         h(
           'div',
           { style: ROW },
-          h('button', { type: 'button', style: BTN, onClick: () => act({ action: s.paused ? 'scheduler-resume' : 'scheduler-pause' }) }, s.paused ? '继续巡检' : '暂停巡检'),
-          h('button', { type: 'button', style: BTN, onClick: () => act({ action: 'scheduler-run' }) }, '立即巡检一次'),
+          h('button', { type: 'button', style: BTN(), onClick: () => act({ action: s.paused ? 'scheduler-resume' : 'scheduler-pause' }) }, s.paused ? '继续巡检' : '暂停巡检'),
+          h('button', { type: 'button', style: BTN(), onClick: () => act({ action: 'scheduler-run' }) }, '立即巡检一次'),
         ),
       );
     }
@@ -434,7 +583,7 @@ window.__ModuleLoader__.load({
       const rows = state.proposals || [];
       return h(
         'div',
-        { style: CARD },
+        { style: CARD() },
         h(
           SectionHead,
           {
@@ -444,11 +593,11 @@ window.__ModuleLoader__.load({
           `待批队列（${rows.length}）`,
         ),
         rows.length === 0
-          ? h('span', { style: MUTED }, '队列为空。')
+          ? h('span', { style: MUTED() }, '队列为空。')
           : rows.map((row) =>
               h(
                 'div',
-                { key: row.id, style: TABLE_ROW },
+                { key: row.id, style: TABLE_ROW() },
                 h(
                   'div',
                   { style: { minWidth: 0, display: 'flex', alignItems: 'center', gap: 8 } },
@@ -460,8 +609,8 @@ window.__ModuleLoader__.load({
                 h(
                   'div',
                   { style: ROW },
-                  h('button', { type: 'button', style: BTN_PRIMARY, disabled: busy, onClick: () => act({ action: 'approve', id: row.id }) }, '批准'),
-                  h('button', { type: 'button', style: BTN, disabled: busy, onClick: () => act({ action: 'reject', id: row.id }) }, '拒绝'),
+                  h('button', { type: 'button', style: BTN_PRIMARY(), disabled: busy, onClick: () => act({ action: 'approve', id: row.id }) }, '批准'),
+                  h('button', { type: 'button', style: BTN(), disabled: busy, onClick: () => act({ action: 'reject', id: row.id }) }, '拒绝'),
                 ),
               ),
             ),
@@ -470,7 +619,7 @@ window.__ModuleLoader__.load({
           : h(
               'div',
               { style: ROW },
-              h('button', { type: 'button', style: BTN, disabled: busy, onClick: () => act({ action: 'rollback-proposal', index: 1 }) }, '撤销最近一次已应用的变更'),
+              h('button', { type: 'button', style: BTN(), disabled: busy, onClick: () => act({ action: 'rollback-proposal', index: 1 }) }, '撤销最近一次已应用的变更'),
             ),
       );
     }
@@ -499,22 +648,22 @@ window.__ModuleLoader__.load({
 
       return h(
         'div',
-        { style: CARD },
+        { style: CARD() },
         h(SectionHead, { n: 3 }, `技能（${rows.length}）`),
         rows.length === 0
-          ? h('span', { style: MUTED }, '还没有技能。重复做几次同类任务，或直接让 Agent 提交技能草案。')
+          ? h('span', { style: MUTED() }, '还没有技能。重复做几次同类任务，或直接让 Agent 提交技能草案。')
           : rows.map((row) => {
               const isExpanded = expandedSkill === row.name && skillDetail;
               const versions = Array.isArray(row.versions) && row.versions.length ? row.versions : [row.version];
               return h(
                 'div',
-                { key: row.name, style: { ...TABLE_ROW, flexDirection: 'column', alignItems: 'stretch' } },
+                { key: row.name, style: { ...TABLE_ROW(), flexDirection: 'column', alignItems: 'stretch' } },
                 h(
                   'div',
-                  { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 } },
+                  { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' } },
                   h(
                     'div',
-                    { style: { minWidth: 0, display: 'flex', flexDirection: 'column', gap: 1 } },
+                    { style: { minWidth: 0, display: 'flex', flexDirection: 'column', gap: 1, flex: '1 1 220px' } },
                     h(
                       'div',
                       { style: ROW },
@@ -527,18 +676,44 @@ window.__ModuleLoader__.load({
                   ),
                   h(
                     'div',
-                    { style: { display: 'flex', gap: 6, flexShrink: 0, flexWrap: 'wrap' } },
-                    h('button', { type: 'button', style: BTN, disabled: busy, onClick: () => inspectSkill(row.name) }, isExpanded ? '收起' : '正文/版本'),
-                    h('button', { type: 'button', style: BTN, disabled: busy, onClick: () => act({ action: row.pinned ? 'unpin-skill' : 'pin-skill', name: row.name }) }, row.pinned ? '取消固定' : '固定'),
+                    { style: { display: 'flex', gap: 6, flexWrap: 'wrap' } },
+                    h('button', { type: 'button', style: BTN(), disabled: busy, onClick: () => inspectSkill(row.name) }, isExpanded ? '收起' : '正文/版本'),
+                    h('button', { type: 'button', style: BTN(), disabled: busy, onClick: () => act({ action: row.pinned ? 'unpin-skill' : 'pin-skill', name: row.name }) }, row.pinned ? '取消固定' : '固定'),
                     row.version > 1
-                      ? h('button', { type: 'button', style: { ...BTN, borderColor: T.accent, color: T.accentSoft }, disabled: busy, onClick: () => act({ action: 'rollback-skill', name: row.name, version: row.version - 1 }) }, `回滚到 v${row.version - 1}`)
+                      ? h('button', { type: 'button', style: { ...BTN(), borderColor: T.accent, color: T.accentSoft }, disabled: busy, onClick: () => act({ action: 'rollback-skill', name: row.name, version: row.version - 1 }) }, `回滚到 v${row.version - 1}`)
                       : null,
                   ),
                 ),
                 isExpanded
                   ? h(
                       'div',
-                      { style: { marginTop: 8, padding: 10, borderRadius: 8, background: T.bg3, border: `1px solid ${T.borderSoft}`, display: 'flex', flexDirection: 'column', gap: 8 } },
+                      { style: { position: 'relative', marginTop: 8, padding: '10px 36px 10px 10px', borderRadius: 8, background: T.bg3, border: `1px solid ${T.borderSoft}`, display: 'flex', flexDirection: 'column', gap: 8 } },
+                      h(
+                        'button',
+                        {
+                          type: 'button',
+                          'aria-label': '关闭详情',
+                          title: '关闭详情',
+                          style: {
+                            position: 'absolute',
+                            top: 8,
+                            right: 8,
+                            width: 28,
+                            height: 28,
+                            borderRadius: 8,
+                            border: `1px solid ${T.borderStrong}`,
+                            background: T.bg2,
+                            color: T.text,
+                            fontSize: 16,
+                            fontWeight: 700,
+                            lineHeight: '26px',
+                            cursor: 'pointer',
+                            padding: 0,
+                          },
+                          onClick: () => inspectSkill(row.name),
+                        },
+                        '✕',
+                      ),
                       h(
                         'div',
                         { style: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' } },
@@ -552,7 +727,7 @@ window.__ModuleLoader__.load({
                               setTargetVersion(event.target.value);
                               inspectSkill(row.name, v);
                             },
-                            style: { ...INPUT, width: 100 },
+                            style: { ...INPUT(), width: 100 },
                           },
                           ...versions.map((v) => h('option', { key: v, value: String(v) }, `v${v}`)),
                         ),
@@ -561,7 +736,7 @@ window.__ModuleLoader__.load({
                               'button',
                               {
                                 type: 'button',
-                                style: { ...BTN, borderColor: T.accent, color: T.accentSoft },
+                                style: { ...BTN(), borderColor: T.accent, color: T.accentSoft },
                                 disabled: busy,
                                 onClick: () => act({ action: 'rollback-skill', name: row.name, version: Number(targetVersion) }),
                               },
@@ -587,6 +762,7 @@ window.__ModuleLoader__.load({
                         },
                         skillDetail.content || '(空)',
                       ),
+                      h('button', { type: 'button', style: { ...BTN_PRIMARY(), width: '100%' }, onClick: () => inspectSkill(row.name) }, '收起详情'),
                     )
                   : null,
               );
@@ -599,11 +775,11 @@ window.__ModuleLoader__.load({
           h('span', { style: { color: T.muted, fontSize: 11 } }, '只读发现 · 不联网、不改 DSH 技能目录'),
         ),
         nativeRows.length === 0
-          ? h('span', { style: MUTED }, '没有发现 DSH 已装技能，或在设置里关闭了技能发现。')
+          ? h('span', { style: MUTED() }, '没有发现 DSH 已装技能，或在设置里关闭了技能发现。')
           : nativeRows.map((row) =>
               h(
                 'div',
-                { key: `native:${row.name}`, style: TABLE_ROW },
+                { key: `native:${row.name}`, style: TABLE_ROW() },
                 h(
                   'div',
                   { style: { minWidth: 0, display: 'flex', flexDirection: 'column', gap: 1 } },
@@ -621,7 +797,7 @@ window.__ModuleLoader__.load({
                   'button',
                   {
                     type: 'button',
-                    style: { ...BTN, borderColor: T.accent, color: T.accentSoft },
+                    style: { ...BTN(), borderColor: T.accent, color: T.accentSoft },
                     disabled: busy,
                     onClick: () => act({ action: 'import-native-skill', name: row.name }),
                   },
@@ -641,7 +817,7 @@ window.__ModuleLoader__.load({
       const [pendingDelete, setPendingDelete] = React.useState(null);
       const [confirmText, setConfirmText] = React.useState('');
       const rows = searchRows !== null ? searchRows : (state.memories || []);
-      const dangerBtn = { ...BTN, borderColor: T.errorBorder, color: T.error, background: T.errorBg };
+      const dangerBtn = { ...BTN(), borderColor: T.errorBorder, color: T.error, background: T.errorBg };
       const clearDelete = () => {
         setPendingDelete(null);
         setConfirmText('');
@@ -659,7 +835,7 @@ window.__ModuleLoader__.load({
 
       return h(
         'div',
-        { style: CARD },
+        { style: CARD() },
         h(
           SectionHead,
           {
@@ -679,7 +855,7 @@ window.__ModuleLoader__.load({
               if (event.key === 'Enter') runSearch();
             },
             placeholder: '搜索标题 / 正文 / 标签…',
-            style: { ...INPUT, flex: 1, minWidth: 160 },
+            style: { ...INPUT(), flex: 1, minWidth: 160 },
           }),
           h(
             'select',
@@ -689,7 +865,7 @@ window.__ModuleLoader__.load({
                 setKindFilter(event.target.value);
                 runSearch(query, event.target.value, statusFilter);
               },
-              style: { ...INPUT, width: 110 },
+              style: { ...INPUT(), flex: '1 1 140px' },
             },
             h('option', { value: '' }, '全部类别'),
             ...['fact', 'pitfall', 'decision', 'preference', 'procedure', 'glossary', 'env'].map((k) =>
@@ -704,19 +880,19 @@ window.__ModuleLoader__.load({
                 setStatusFilter(event.target.value);
                 runSearch(query, kindFilter, event.target.value);
               },
-              style: { ...INPUT, width: 110 },
+              style: { ...INPUT(), flex: '1 1 140px' },
             },
             h('option', { value: 'active' }, '活跃/陈旧'),
             h('option', { value: 'archived' }, '已归档'),
             h('option', { value: 'all' }, '全部状态'),
           ),
-          h('button', { type: 'button', style: BTN, disabled: busy, onClick: () => runSearch() }, '搜索'),
+          h('button', { type: 'button', style: BTN(), disabled: busy, onClick: () => runSearch() }, '搜索'),
           searchRows !== null
             ? h(
                 'button',
                 {
                   type: 'button',
-                  style: BTN,
+                  style: BTN(),
                   disabled: busy,
                   onClick: () => {
                     setQuery('');
@@ -730,26 +906,26 @@ window.__ModuleLoader__.load({
             : null,
         ),
         rows.length === 0
-          ? h('span', { style: MUTED }, searchRows !== null ? '没有匹配的记忆。' : '还没有记忆。让 Agent 记录事实、决策或踩坑经验即可。')
+          ? h('span', { style: MUTED() }, searchRows !== null ? '没有匹配的记忆。' : '还没有记忆。让 Agent 记录事实、决策或踩坑经验即可。')
           : rows.map((row) => {
               const confirming = pendingDelete === row.id;
               const isExpanded = expandedId === row.id;
               return h(
                 'div',
-                { key: row.id, style: { ...TABLE_ROW, flexDirection: 'column', alignItems: 'stretch' } },
+                { key: row.id, style: { ...TABLE_ROW(), flexDirection: 'column', alignItems: 'stretch' } },
                 h(
                   'div',
-                  { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 } },
+                  { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' } },
                   h(
                     'div',
                     {
-                      style: { minWidth: 0, display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', flex: 1 },
+                      style: { minWidth: 0, display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', flex: '1 1 220px', flexWrap: 'wrap' },
                       onClick: () => setExpandedId(isExpanded ? null : row.id),
                     },
                     h(Badge, null, row.kind),
                     row.status === 'archived' ? h(Badge, { color: T.muted }, '已归档') : null,
                     h('span', { style: { color: T.text, fontSize: 12, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, row.title),
-                    h('span', { style: { color: T.muted, fontSize: 11 } }, `命中 ${fmtNum(row.hits)} · ${fmtTime(row.updatedAt)}`),
+                    h('span', { style: { color: T.muted, fontSize: 11, whiteSpace: 'nowrap' } }, `命中 ${fmtNum(row.hits)} · ${fmtTime(row.updatedAt)}`),
                     row.pinned ? h(Badge, { color: T.warn }, '固定') : null,
                     row.volatility
                       ? row.volatility.due
@@ -759,14 +935,14 @@ window.__ModuleLoader__.load({
                   ),
                   h(
                     'div',
-                    { style: { display: 'flex', gap: 6, flexShrink: 0 } },
-                    h('button', { type: 'button', style: BTN, disabled: busy, onClick: () => setExpandedId(isExpanded ? null : row.id) }, isExpanded ? '收起' : '详情'),
-                    h('button', { type: 'button', style: BTN, disabled: busy, onClick: () => refreshAfterMutation(act({ action: row.pinned ? 'unpin-memory' : 'pin-memory', id: row.id })) }, row.pinned ? '取消固定' : '固定'),
+                    { style: { display: 'flex', gap: 6, flexWrap: 'wrap' } },
+                    h('button', { type: 'button', style: BTN(), disabled: busy, onClick: () => setExpandedId(isExpanded ? null : row.id) }, isExpanded ? '收起' : '详情'),
+                    h('button', { type: 'button', style: BTN(), disabled: busy, onClick: () => refreshAfterMutation(act({ action: row.pinned ? 'unpin-memory' : 'pin-memory', id: row.id })) }, row.pinned ? '取消固定' : '固定'),
                     h(
                       'button',
                       {
                         type: 'button',
-                        style: BTN,
+                        style: BTN(),
                         disabled: busy,
                         title: '易过期标记轮换：短期 → 中期 → 关闭（人工标记不会被自动分类覆盖）',
                         onClick: () => {
@@ -777,8 +953,8 @@ window.__ModuleLoader__.load({
                       !row.volatility ? '标易过期' : row.volatility.tier === 'short' ? '易过期:短期' : row.volatility.tier === 'medium' ? '易过期:中期' : '易过期',
                     ),
                     row.status === 'archived'
-                      ? h('button', { type: 'button', style: { ...BTN, borderColor: T.ok, color: T.ok }, disabled: busy, onClick: () => refreshAfterMutation(act({ action: 'restore-memory', id: row.id })) }, '恢复')
-                      : h('button', { type: 'button', style: BTN, disabled: busy, onClick: () => refreshAfterMutation(act({ action: 'archive-memory', id: row.id })) }, '归档'),
+                      ? h('button', { type: 'button', style: { ...BTN(), borderColor: T.ok, color: T.ok }, disabled: busy, onClick: () => refreshAfterMutation(act({ action: 'restore-memory', id: row.id })) }, '恢复')
+                      : h('button', { type: 'button', style: BTN(), disabled: busy, onClick: () => refreshAfterMutation(act({ action: 'archive-memory', id: row.id })) }, '归档'),
                     h(
                       'button',
                       { type: 'button', style: dangerBtn, disabled: busy || confirming, onClick: () => { setPendingDelete(row.id); setConfirmText(''); } },
@@ -789,7 +965,33 @@ window.__ModuleLoader__.load({
                 isExpanded
                   ? h(
                       'div',
-                      { style: { marginTop: 8, padding: 8, borderRadius: 8, background: T.bg3, border: `1px solid ${T.borderSoft}`, display: 'flex', flexDirection: 'column', gap: 4 } },
+                      { style: { position: 'relative', marginTop: 8, padding: '8px 36px 8px 8px', borderRadius: 8, background: T.bg3, border: `1px solid ${T.borderSoft}`, display: 'flex', flexDirection: 'column', gap: 4 } },
+                      h(
+                        'button',
+                        {
+                          type: 'button',
+                          'aria-label': '关闭详情',
+                          title: '关闭详情',
+                          style: {
+                            position: 'absolute',
+                            top: 8,
+                            right: 8,
+                            width: 28,
+                            height: 28,
+                            borderRadius: 8,
+                            border: `1px solid ${T.borderStrong}`,
+                            background: T.bg2,
+                            color: T.text,
+                            fontSize: 16,
+                            fontWeight: 700,
+                            lineHeight: '26px',
+                            cursor: 'pointer',
+                            padding: 0,
+                          },
+                          onClick: () => setExpandedId(null),
+                        },
+                        '✕',
+                      ),
                       h('div', { style: { color: T.textSoft, fontSize: 12, whiteSpace: 'pre-wrap' } }, row.body || '(无正文)'),
                       h(
                         'div',
@@ -798,6 +1000,7 @@ window.__ModuleLoader__.load({
                         row.tags ? h('span', null, `标签: ${row.tags}`) : null,
                         h('span', null, `置信度: ${Number(row.confidence ?? 0).toFixed(2)}`),
                       ),
+                      h('button', { type: 'button', style: { ...BTN_PRIMARY(), width: '100%' }, onClick: () => setExpandedId(null) }, '收起详情'),
                     )
                   : null,
                 confirming
@@ -810,9 +1013,9 @@ window.__ModuleLoader__.load({
                         value: confirmText,
                         onChange: (event) => setConfirmText(event.target.value),
                         placeholder: 'DELETE',
-                        style: { ...INPUT, width: 92 },
+                        style: { ...INPUT(), width: 92 },
                       }),
-                      h('button', { type: 'button', style: BTN, disabled: busy, onClick: clearDelete }, '取消'),
+                      h('button', { type: 'button', style: BTN(), disabled: busy, onClick: clearDelete }, '取消'),
                       h(
                         'button',
                         {
@@ -837,13 +1040,25 @@ window.__ModuleLoader__.load({
       { path: 'scheduler.enabled', label: '兜底调度器', type: 'switch' },
       { path: 'scheduler.interval_minutes', label: '巡检间隔（分钟）', type: 'number', min: 1, max: 1440 },
       { path: 'auxModel.enabled', label: '语义精读', type: 'switch', hint: '辅助模型总开关：同时作用于技能/记忆沉淀（技能草案、踩坑总结）与 evolve_recall(deep=true) 的精排' },
-      { path: 'auxModel.provider', label: '精读 provider', type: 'text' },
-      { path: 'auxModel.model', label: '精读模型', type: 'text' },
+      {
+        path: 'auxModel.mode',
+        label: '精读模型',
+        type: 'select',
+        options: [
+          ['agnes', 'Agnes 免费（推荐）'],
+          ['host', 'DSH 宿主模型'],
+          ['custom', '自定义 API（OpenAI 兼容）'],
+        ],
+        hint: 'Agnes 免费：直连 Agnes，只填 API Key；宿主模型：用 DSH 当前主模型，无需填写；自定义：地址、模型、Key 全部自己填',
+      },
+      { path: 'auxModel.agnesNote', type: 'note', text: '地址 https://apihub.agnes-ai.com/v1 · 模型 agnes-3.0-flash（中国站备选 https://api.agnes-ai.cn/v1）', modes: ['agnes'] },
+      { path: 'auxModel.hostNote', type: 'note', text: '使用 DSH 宿主当前主模型，无需填写地址、模型或 Key。', modes: ['host'] },
+      { path: 'auxModel.provider', label: '精读 provider', type: 'text', modes: ['custom'] },
+      { path: 'auxModel.model', label: '精读模型', type: 'text', modes: ['custom'] },
       { path: 'auxModel.rpm', label: '精读频控（RPM）', type: 'number', min: 1, max: 120 },
-      { path: 'auxModel.transport', label: '接入方式', type: 'select', options: [['host', 'DSH 宿主模型'], ['openai', '自定义 API（OpenAI 兼容）']] },
-      { path: 'auxModel.apiBase', label: 'API 地址', type: 'text', hint: '如 https://api.deepseek.com/v1；启用自定义 API 后，沉淀用的会话样本会发送到该地址' },
-      { path: 'auxModel.apiKey', label: 'API Key', type: 'password', hint: '保存在 DSH profile 配置中；留空/不改则保持原值' },
-      { path: 'auxModel.apiKeyEnv', label: 'Key 环境变量名', type: 'text', hint: '可选，如 EVOLVE_AUX_API_KEY；面板 Key 为空时从该环境变量取 Key' },
+      { path: 'auxModel.apiBase', label: 'API 地址', type: 'text', hint: '如 https://api.deepseek.com/v1；启用自定义 API 后，沉淀用的会话样本会发送到该地址', modes: ['custom'] },
+      { path: 'auxModel.apiKey', label: 'API Key', type: 'password', hint: 'Agnes 模式下只填 Agnes 的 Key；保存在 DSH profile 配置中；留空/不改则保持原值', modes: ['agnes', 'custom'] },
+      { path: 'auxModel.apiKeyEnv', label: 'Key 环境变量名', type: 'text', hint: '可选，如 EVOLVE_AUX_API_KEY；面板 Key 为空时从该环境变量取 Key', modes: ['custom'] },
       { path: 'approval.mode', label: '审批档位', type: 'select', options: [['tiered', '分级（推荐）'], ['all', '全部人工'], ['none', '全部自动']] },
       { path: 'approval.lowRiskAuto', label: '低危自动落库', type: 'switch', hint: '踩坑记忆、归档不需要再批准' },
       { path: 'approval.mediumRequiresConfirm', label: '中危需确认', type: 'switch' },
@@ -865,6 +1080,17 @@ window.__ModuleLoader__.load({
       { path: 'security.threatScan', label: '写入威胁扫描', type: 'switch' },
     ];
 
+    /**
+     * The settings fields shown for one auxModel mode. Pure (no React), so
+     * it is unit-testable: agnes shows only the key + a read-only preset
+     * note, host shows only an explanatory note, custom shows every field.
+     * Unknown/missing modes fall back to agnes, the default.
+     */
+    function visibleSettingsFields(mode) {
+      const normalized = mode === 'host' || mode === 'custom' ? mode : 'agnes';
+      return SETTINGS_FIELDS.filter((field) => !field.modes || field.modes.includes(normalized));
+    }
+
     function SettingsSection({ state, save, busy, act }) {
       const current = state.config || {};
       const [draft, setDraft] = React.useState({});
@@ -872,6 +1098,8 @@ window.__ModuleLoader__.load({
       React.useEffect(() => setDraft({}), [state.now]);
       const valueOf = (path) => (Object.hasOwn(draft, path) ? draft[path] : current[path]);
       const set = (path, value) => setDraft((prev) => ({ ...prev, [path]: value }));
+      const auxMode = valueOf('auxModel.mode') || 'agnes';
+      const visibleFields = visibleSettingsFields(auxMode);
 
       const changed = Object.fromEntries(
         Object.entries(draft).filter(([path, value]) => String(value) !== String(current[path] ?? '')),
@@ -879,19 +1107,22 @@ window.__ModuleLoader__.load({
 
       return h(
         'div',
-        { style: CARD },
+        { style: CARD() },
         h(
           SectionHead,
           {
             n: 6,
             tail: h('span', { style: { color: T.muted, fontSize: 11 } }, '保存后写回 profile 的 cordis.patch.yml，插件会自动重启一次。'),
           },
-          `设置（${SETTINGS_FIELDS.length} 项）`,
+          `设置（${visibleFields.length} 项）`,
         ),
         h(
           'div',
           { style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(230px, 1fr))', gap: 10 } },
-          ...SETTINGS_FIELDS.map((field) => {
+          ...visibleFields.map((field) => {
+            if (field.type === 'note') {
+              return h(Field, { key: field.path, label: '当前预设', hint: field.hint }, h('span', { style: { fontSize: 12, color: T.textSoft } }, field.text));
+            }
             const value = valueOf(field.path);
             if (field.type === 'switch') {
               return h(Field, { key: field.path, label: field.label, hint: field.hint }, h(Switch, { checked: Boolean(value), label: field.label, onChange: (next) => set(field.path, next) }));
@@ -902,7 +1133,7 @@ window.__ModuleLoader__.load({
                 { key: field.path, label: field.label, hint: field.hint },
                 h(
                   'select',
-                  { value: value ?? '', style: INPUT, onChange: (event) => set(field.path, event.target.value) },
+                  { value: value ?? '', style: INPUT(), onChange: (event) => set(field.path, event.target.value) },
                   ...field.options.map(([optionValue, optionLabel]) => h('option', { key: optionValue, value: optionValue }, optionLabel)),
                 ),
               );
@@ -916,7 +1147,7 @@ window.__ModuleLoader__.load({
                   min: field.min,
                   max: field.max,
                   value: value ?? '',
-                  style: INPUT,
+                  style: INPUT(),
                   onChange: (event) => set(field.path, event.target.value === '' ? '' : Number(event.target.value)),
                 }),
               );
@@ -929,7 +1160,7 @@ window.__ModuleLoader__.load({
                   type: 'password',
                   value: value ?? '',
                   autoComplete: 'off',
-                  style: INPUT,
+                  style: INPUT(),
                   onChange: (event) => set(field.path, event.target.value),
                 }),
               );
@@ -937,7 +1168,7 @@ window.__ModuleLoader__.load({
             return h(
               Field,
               { key: field.path, label: field.label, hint: field.hint },
-              h('input', { type: 'text', value: value ?? '', style: INPUT, onChange: (event) => set(field.path, event.target.value) }),
+              h('input', { type: 'text', value: value ?? '', style: INPUT(), onChange: (event) => set(field.path, event.target.value) }),
             );
           }),
         ),
@@ -948,19 +1179,20 @@ window.__ModuleLoader__.load({
             'button',
             {
               type: 'button',
-              style: BTN_PRIMARY,
+              style: BTN_PRIMARY(),
               disabled: busy || Object.keys(changed).length === 0,
               onClick: () => save(changed),
             },
             Object.keys(changed).length ? `保存 ${Object.keys(changed).length} 项` : '没有改动',
           ),
-          h('button', { type: 'button', style: BTN, disabled: busy, onClick: () => setDraft({}) }, '还原'),
+          h('button', { type: 'button', style: BTN(), disabled: busy, onClick: () => setDraft({}) }, '还原'),
           h(
             'button',
             {
               type: 'button',
-              style: BTN,
-              disabled: busy || typeof act !== 'function',
+              style: BTN(),
+              disabled: busy || typeof act !== 'function' || auxMode === 'host',
+              title: auxMode === 'host' ? '当前为 DSH 宿主模型，无自定义 API 可测试' : undefined,
               onClick: () => {
                 setAuxTest(null);
                 act({ action: 'aux-test', values: changed }).then((payload) => {
@@ -968,8 +1200,9 @@ window.__ModuleLoader__.load({
                 });
               },
             },
-            '测试自定义 API 连接',
+            '测试精读模型连接',
           ),
+          auxMode === 'host' ? h('span', { style: { color: T.muted, fontSize: 12 } }, '当前为 DSH 宿主模型，无自定义 API 可测试。') : null,
           auxTest
             ? h(
                 'span',
@@ -989,7 +1222,7 @@ window.__ModuleLoader__.load({
 
       return h(
         'div',
-        { style: CARD },
+        { style: CARD() },
         h(
           SectionHead,
           {
@@ -997,9 +1230,9 @@ window.__ModuleLoader__.load({
             tail: h(
               'div',
               { style: ROW },
-              h('button', { type: 'button', style: BTN, disabled: busy || !sync.enabled, onClick: () => act({ action: 'sync-push' }) }, '推送 (push)'),
-              h('button', { type: 'button', style: BTN, disabled: busy || !sync.enabled, onClick: () => act({ action: 'sync-pull' }) }, '拉取 (pull)'),
-              h('button', { type: 'button', style: BTN, disabled: busy || !sync.enabled, onClick: () => act({ action: 'sync-rollback' }) }, '同步回滚'),
+              h('button', { type: 'button', style: BTN(), disabled: busy || !sync.enabled, onClick: () => act({ action: 'sync-push' }) }, '推送 (push)'),
+              h('button', { type: 'button', style: BTN(), disabled: busy || !sync.enabled, onClick: () => act({ action: 'sync-pull' }) }, '拉取 (pull)'),
+              h('button', { type: 'button', style: BTN(), disabled: busy || !sync.enabled, onClick: () => act({ action: 'sync-rollback' }) }, '同步回滚'),
             ),
           },
           `同步与审计（冲突 ${conflicts.length} · 审计 ${fmtNum(state.counts?.audit_rows ?? auditRows.length)}）`,
@@ -1018,7 +1251,7 @@ window.__ModuleLoader__.load({
               ...conflicts.map((c) =>
                 h(
                   'div',
-                  { key: c.id, style: { ...TABLE_ROW, borderColor: T.warnBorder } },
+                  { key: c.id, style: { ...TABLE_ROW(), borderColor: T.warnBorder } },
                   h(
                     'div',
                     { style: { minWidth: 0, display: 'flex', flexDirection: 'column', gap: 2 } },
@@ -1027,9 +1260,9 @@ window.__ModuleLoader__.load({
                   ),
                   h(
                     'div',
-                    { style: { display: 'flex', gap: 6, flexShrink: 0 } },
-                    h('button', { type: 'button', style: BTN, disabled: busy, onClick: () => act({ action: 'resolve-conflict', id: c.id, choice: 'keep-local' }) }, '保留本地'),
-                    h('button', { type: 'button', style: BTN_PRIMARY, disabled: busy, onClick: () => act({ action: 'resolve-conflict', id: c.id, choice: 'keep-remote' }) }, '采用远端'),
+                    { style: { display: 'flex', gap: 6, flexWrap: 'wrap' } },
+                    h('button', { type: 'button', style: BTN(), disabled: busy, onClick: () => act({ action: 'resolve-conflict', id: c.id, choice: 'keep-local' }) }, '保留本地'),
+                    h('button', { type: 'button', style: BTN_PRIMARY(), disabled: busy, onClick: () => act({ action: 'resolve-conflict', id: c.id, choice: 'keep-remote' }) }, '采用远端'),
                   ),
                 ),
               ),
@@ -1039,19 +1272,19 @@ window.__ModuleLoader__.load({
           'div',
           { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginTop: 6 } },
           h('span', { style: { color: T.textSoft, fontSize: 12, fontWeight: 600 } }, `最近审计记录（${auditRows.length}）`),
-          h('button', { type: 'button', style: BTN, onClick: () => setShowAudit(!showAudit) }, showAudit ? '收起审计' : '展开审计'),
+          h('button', { type: 'button', style: BTN(), onClick: () => setShowAudit(!showAudit) }, showAudit ? '收起审计' : '展开审计'),
         ),
         showAudit
           ? auditRows.length === 0
-            ? h('span', { style: MUTED }, '暂无审计记录。')
+            ? h('span', { style: MUTED() }, '暂无审计记录。')
             : h(
                 'div',
                 { style: { display: 'flex', flexDirection: 'column', gap: 4, maxHeight: 240, overflowY: 'auto' } },
                 ...auditRows.map((row, index) =>
                   h(
                     'div',
-                    { key: row.id || `aud_${index}`, style: { display: 'flex', alignItems: 'center', gap: 8, fontSize: 11, padding: '4px 8px', borderRadius: 6, background: T.bg3 } },
-                    h('span', { style: { color: T.muted, fontFamily: FONT_MONO, flexShrink: 0 } }, fmtTime(row.at)),
+                    { key: row.id || `aud_${index}`, style: { display: 'flex', alignItems: 'center', gap: 8, fontSize: 11, padding: '4px 8px', borderRadius: 6, background: T.bg3, flexWrap: 'wrap' } },
+                    h('span', { style: { color: T.muted, fontFamily: FONT_MONO, flexShrink: 0, whiteSpace: 'nowrap' } }, fmtTime(row.at)),
                     h(Badge, null, String(row.actor ?? 'system')),
                     h('span', { style: { color: T.textSoft, fontWeight: 600 } }, String(row.action ?? '')),
                     h('span', { style: { color: T.muted, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, `${row.targetKind ?? ''}:${row.targetId ?? ''}${row.note ? ` · ${row.note}` : ''}`),
@@ -1088,14 +1321,14 @@ window.__ModuleLoader__.load({
       ];
       return h(
         'div',
-        { style: CARD },
+        { style: CARD() },
         h(SectionHead, { n: 7, tail: h('span', { style: { color: T.muted, fontSize: 11 } }, '面板就是命令的图形版，想用键盘时：') }, '帮助'),
         h('div', { style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(300px, 1fr))', gap: 6 } },
-          ...commands.map(([cmd, desc]) => h('div', { key: cmd, style: { fontSize: 12, color: T.textSoft } }, h('code', { style: CODE }, cmd), h('span', { style: MUTED }, ` — ${desc}`))),
+          ...commands.map(([cmd, desc]) => h('div', { key: cmd, style: { fontSize: 12, color: T.textSoft } }, h('code', { style: CODE() }, cmd), h('span', { style: MUTED() }, ` — ${desc}`))),
         ),
         h('div', { style: { color: T.muted, fontSize: 12, marginTop: 4 } }, 'Agent 侧工具（面板里的操作走的是同一套 Host 逻辑）：'),
         h('div', { style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(300px, 1fr))', gap: 6 } },
-          ...tools.map(([tool, desc]) => h('div', { key: tool, style: { fontSize: 12, color: T.textSoft } }, h('code', { style: CODE }, tool), h('span', { style: MUTED }, ` — ${desc}`))),
+          ...tools.map(([tool, desc]) => h('div', { key: tool, style: { fontSize: 12, color: T.textSoft } }, h('code', { style: CODE() }, tool), h('span', { style: MUTED() }, ` — ${desc}`))),
         ),
       );
     }
@@ -1105,23 +1338,24 @@ window.__ModuleLoader__.load({
     /* ------------------------------------------------------------------ */
     function EvolveSettings() {
       const panel = usePanel();
+      useHostTheme();
       const state = panel.state;
 
       if (panel.offline || (!state && !panel.error)) {
         return h(
           'div',
-          { style: PANEL },
+          { style: PANEL() },
           h('span', { style: { color: T.secondary, fontSize: 13 } }, 'Evolve 面板未连接（插件可能正在重启，或当前 profile 没有 Web 服务）。'),
-          h('button', { type: 'button', style: BTN, onClick: () => panel.load() }, '重试'),
+          h('button', { type: 'button', style: BTN(), onClick: () => panel.load() }, '重试'),
         );
       }
       if (!state) {
-        return h('div', { style: PANEL }, h('span', { style: MUTED }, panel.error || '加载中…'));
+        return h('div', { style: PANEL() }, h('span', { style: MUTED() }, panel.error || '加载中…'));
       }
 
       return h(
         'div',
-        { style: PANEL },
+        { style: PANEL() },
         h(
           'div',
           {
@@ -1135,12 +1369,12 @@ window.__ModuleLoader__.load({
               padding: '10px 14px',
             },
           },
-          h('span', { style: { width: 4, height: 22, borderRadius: 2, background: GRAD_HEAD } }),
+          h('span', { style: { width: 4, height: 22, borderRadius: 2, background: GRAD_HEAD() } }),
           h('h2', { style: { margin: 0, fontSize: 17, fontWeight: 700, color: T.text } }, 'Evolve · 记忆与技能'),
           h('span', { style: { flex: 1 } }),
           panel.notice ? h('span', { style: { color: T.ok, fontSize: 12 } }, panel.notice) : null,
           panel.error ? h('span', { style: { color: T.error, fontSize: 12 } }, panel.error) : null,
-          h('button', { type: 'button', style: BTN, disabled: panel.busy, onClick: () => panel.load() }, panel.busy ? '处理中…' : '刷新'),
+          h('button', { type: 'button', style: BTN(), disabled: panel.busy, onClick: () => panel.load() }, panel.busy ? '处理中…' : '刷新'),
         ),
         h(Overview, { state, act: panel.act }),
         h(QueueSection, { state, act: panel.act, busy: panel.busy }),
@@ -1163,13 +1397,16 @@ window.__ModuleLoader__.load({
       { id: 'status', label: '状态', draft: '/evolve status', tone: 'info' },
     ];
 
-    const CHIP_TONES = {
-      info: { color: T.primarySoft, border: T.borderStrong, bg: T.bg0 },
-      ok: { color: T.ok, border: T.okBorder, bg: T.okBg },
-      error: { color: T.error, border: T.errorBorder, bg: T.bg0 },
-    };
+    function chipTones() {
+      return {
+        info: { color: T.primarySoft, border: T.borderStrong, bg: T.bg0 },
+        ok: { color: T.ok, border: T.okBorder, bg: T.okBg },
+        error: { color: T.error, border: T.errorBorder, bg: T.bg0 },
+      };
+    }
     function chipStyleFor(tone) {
-      const t = CHIP_TONES[tone] || CHIP_TONES.info;
+      const tones = chipTones();
+      const t = tones[tone] || tones.info;
       return {
         font: 'inherit',
         fontSize: 12,
@@ -1184,7 +1421,7 @@ window.__ModuleLoader__.load({
       };
     }
 
-    const dockRowStyle = {
+    const dockRowStyle = () => ({
       display: 'flex',
       alignItems: 'center',
       gap: 6,
@@ -1192,8 +1429,8 @@ window.__ModuleLoader__.load({
       borderRadius: 10,
       background: T.bg3,
       border: `1px solid ${T.border}`,
-    };
-    const DOCK_LABEL = { color: T.secondary, fontSize: 12, fontWeight: 600, marginRight: 2 };
+    });
+    const DOCK_LABEL = () => ({ color: T.secondary, fontSize: 12, fontWeight: 600, marginRight: 2 });
 
     const KIND_LABELS = {
       memory_write: '记忆写入',
@@ -1220,12 +1457,13 @@ window.__ModuleLoader__.load({
     };
 
     /**
-     * Conversation-page approval inbox. With nothing pending it collapses
-     * to a slim bar (label + one 命令 button); when proposals are waiting it
-     * expands into approval cards whose 批准/拒绝 buttons call the same
-     * action route as the settings page — no settings trip, no slash
+     * Conversation-page approval inbox. With nothing pending it idles as a
+     * 44px floating ball (tap for the command chips); when proposals are
+     * waiting it pops open into approval cards whose 批准/拒绝 buttons call
+     * the same action route as the settings page — no settings trip, no slash
      * command to type. It polls the snapshot so proposals created by the
-     * patrol mid-session surface on their own.
+     * patrol mid-session surface on their own. With reminders off it keeps
+     * only the legacy slim command strip.
      */
     function EvolveDock(props) {
       const actions = props && props.inputActions;
@@ -1249,6 +1487,9 @@ window.__ModuleLoader__.load({
             if (!payload || !payload.ok) return;
             const total = (payload.proposals || []).length;
             if (total > lastTotalRef.current || payload.reminders?.escalated) setCollapsed(false);
+            // Everything handled: drop back to the standby ball instead of
+            // leaving the command row open.
+            if (total === 0 && lastTotalRef.current > 0) setShowCommands(false);
             lastTotalRef.current = total;
             const poll = Number(payload.config?.['reminders.dockPollSeconds']);
             if (Number.isFinite(poll) && poll >= 15 && poll <= 600) setPollSeconds(poll);
@@ -1287,6 +1528,9 @@ window.__ModuleLoader__.load({
         };
       }, [pollSeconds]);
 
+      useHostTheme();
+      ensureDockKeyframes();
+
       if (!setDraft || !dockEnabled) return null;
 
       const send = (draft) => {
@@ -1323,8 +1567,8 @@ window.__ModuleLoader__.load({
       const chipsRow = (extra) =>
         h(
           'div',
-          { style: dockRowStyle, 'data-evolve': 'dock' },
-          h('span', { style: DOCK_LABEL }, 'Evolve'),
+          { style: { ...dockRowStyle(), animation: DOCK_ENTER }, 'data-evolve': 'dock' },
+          h('span', { style: DOCK_LABEL() }, 'Evolve'),
           ...CHIPS.map((chip) =>
             h('button', { key: chip.id, type: 'button', title: chip.draft, style: chipStyleFor(chip.tone), onClick: () => send(chip.draft) }, chip.label),
           ),
@@ -1344,19 +1588,59 @@ window.__ModuleLoader__.load({
             h('button', { key: 'hide-commands', type: 'button', style: chipStyleFor('info'), onClick: () => setShowCommands(false) }, '收起'),
           );
         }
+        // Reminders off keeps the legacy slim strip (command entry only, no
+        // inbox). Reminders on idles as a floating ball that takes no row:
+        // tap it for the commands, and it comes back once approvals clear.
+        if (!remindersOn) {
+          return h(
+            'div',
+            { style: { ...dockRowStyle(), animation: DOCK_ENTER }, 'data-evolve': 'dock' },
+            h('span', { style: DOCK_LABEL() }, 'Evolve'),
+            h('button', { key: 'show-commands', type: 'button', style: chipStyleFor('info'), onClick: () => setShowCommands(true) }, '命令'),
+          );
+        }
         return h(
           'div',
-          { style: dockRowStyle, 'data-evolve': 'dock' },
-          h('span', { style: DOCK_LABEL }, 'Evolve'),
-          h('button', { key: 'show-commands', type: 'button', style: chipStyleFor('info'), onClick: () => setShowCommands(true) }, '命令'),
+          { style: { display: 'flex', justifyContent: 'flex-end' }, 'data-evolve': 'dock' },
+          h(
+            'button',
+            {
+              key: 'dock-ball',
+              type: 'button',
+              title: 'Evolve 命令',
+              'aria-label': 'Evolve 命令',
+              style: {
+                position: 'fixed',
+                right: 16,
+                bottom: 84,
+                width: 44,
+                height: 44,
+                borderRadius: '50%',
+                border: `1px solid ${T.borderStrong}`,
+                background: T.bg2,
+                color: T.primary,
+                fontSize: 20,
+                fontWeight: 700,
+                lineHeight: '42px',
+                textAlign: 'center',
+                cursor: 'pointer',
+                padding: 0,
+                boxShadow: '0 4px 16px rgba(0,0,0,0.35)',
+                zIndex: 50,
+                animation: DOCK_ENTER,
+              },
+              onClick: () => setShowCommands(true),
+            },
+            'E',
+          ),
         );
       }
 
       if (collapsed) {
         return h(
           'div',
-          { style: dockRowStyle, 'data-evolve': 'dock' },
-          h('span', { style: DOCK_LABEL }, 'Evolve'),
+          { style: { ...dockRowStyle(), animation: DOCK_ENTER }, 'data-evolve': 'dock' },
+          h('span', { style: DOCK_LABEL() }, 'Evolve'),
           h(
             'button',
             { key: 'pending-badge', type: 'button', style: chipStyleFor(snapshot?.reminders?.escalated ? 'error' : 'ok'), onClick: () => setCollapsed(false) },
@@ -1377,11 +1661,11 @@ window.__ModuleLoader__.load({
       };
       return h(
         'div',
-        { style: { display: 'flex', flexDirection: 'column', gap: 6 }, 'data-evolve': 'dock' },
+        { style: { display: 'flex', flexDirection: 'column', gap: 6, animation: DOCK_ENTER }, 'data-evolve': 'dock' },
         h(
           'div',
-          { style: dockRowStyle },
-          h('span', { style: DOCK_LABEL }, 'Evolve'),
+          { style: dockRowStyle() },
+          h('span', { style: DOCK_LABEL() }, 'Evolve'),
           h('span', { style: { fontSize: 12, color: T.text, fontWeight: 600 } }, `待批 ${proposals.length} 条`),
           snapshot?.reminders?.overdueCount
             ? h('span', { style: { fontSize: 12, color: T.warn } }, `其中 ${snapshot.reminders.overdueCount} 条已超时`)
@@ -1434,6 +1718,9 @@ window.__ModuleLoader__.load({
     /* ------------------------------------------------------------------ */
     return {
       inject: ['slots'],
+      // Pure helper, exposed for unit tests (the settings page itself uses
+      // it through SettingsSection).
+      visibleSettingsFields,
       apply(ctx) {
         ctx.slots.inject('settings.section', () =>
           ctx.slots.register({ name: 'settings.section', id: 'evolve', order: 60, label: 'Evolve' }, EvolveSettings),

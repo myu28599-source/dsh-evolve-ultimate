@@ -64,6 +64,47 @@ test('aux: a usable ranking replaces the RRF order', async () => {
   assert.ok(reranked[0].score > reranked[1].score);
 });
 
+test('aux: host mode omits provider/model so the host picks its main model', async () => {
+  const seen = [];
+  const stream = async function* (options) {
+    seen.push(options);
+    yield { type: 'text-delta', index: 0, text: 'mem_c\t0.99\tbest' };
+    yield { type: 'finish', reason: { kind: 'stop' } };
+  };
+  const cfg = makeConfig({ auxModel: { mode: 'host' } });
+  assert.equal(cfg.auxModel.provider, '');
+  assert.equal(cfg.auxModel.model, '');
+  const result = await readCandidates({ candidates, query: '端口', cfg, stream });
+  assert.equal(result.ok, true);
+  assert.equal(result.mode, 'aux');
+  assert.equal(seen.length, 1);
+  assert.equal('provider' in seen[0], false, 'host mode sends no provider');
+  assert.equal('model' in seen[0], false, 'host mode sends no model');
+
+  // The default agnes preset still sends both, as do skill/pitfall calls.
+  const agnesCfg = makeConfig();
+  const agnesSeen = [];
+  const agnesStream = async function* (options) {
+    agnesSeen.push(options);
+    yield { type: 'text-delta', index: 0, text: 'mem_c\t0.99\tbest' };
+    yield { type: 'finish', reason: { kind: 'stop' } };
+  };
+  await readCandidates({ candidates, query: '端口', cfg: agnesCfg, stream: agnesStream });
+  assert.equal(agnesSeen[0].provider, 'agnes');
+  assert.equal(agnesSeen[0].model, 'agnes-3.0-flash');
+
+  const draftSeen = [];
+  const draftStream = async function* (options) {
+    draftSeen.push(options);
+    yield { type: 'text-delta', index: 0, text: '{"description":"Does the repeated thing","whenToUse":"when it repeats","steps":["one","two"]}' };
+    yield { type: 'finish', reason: { kind: 'stop' } };
+  };
+  const drafted = await draftSkillWithAux({ sample: 'do it again', count: 3, cfg, stream: draftStream });
+  assert.equal(drafted.ok, true);
+  assert.equal('provider' in draftSeen[0], false, 'host mode omits provider from skill drafts too');
+  assert.equal('model' in draftSeen[0], false, 'host mode omits model from skill drafts too');
+});
+
 test('aux: an unparsable answer degrades to RRF after retrying', async () => {
   const cfg = makeConfig({ auxModel: { retry: { max: 1, baseMs: 1, jitter: 0 } } });
   let calls = 0;

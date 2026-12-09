@@ -145,14 +145,22 @@ export function createEngine(rawConfig = {}, options = {}) {
     return { projectId: project.id, root: project.root };
   };
 
-  // Aux transport: by default the Harness-provided stream is used. When the
-  // user opts into a custom OpenAI-compatible endpoint (and a key resolves),
-  // aux calls go direct instead; the ledger labels them 'openai-compatible'.
+  // Aux transport (v2.1.0 modes): agnes/custom go direct over an
+  // OpenAI-compatible endpoint when an address + key are configured; host
+  // mode always uses the Harness-provided stream. An agnes/custom setup
+  // without a key yet falls back to the host stream (the host resolves the
+  // provider/model it was given), so aux degrades instead of going dark;
+  // with no host stream either, aux stays unavailable and callers degrade
+  // to deterministic RRF.
   let auxStream = options.stream ?? null;
-  let auxProviderLabel = cfg.auxModel.provider;
-  if (cfg.auxModel.transport === 'openai' && cfg.auxModel.apiBase && resolveAuxApiKey(cfg, env)) {
+  let auxProviderLabel = cfg.auxModel.mode === 'host' ? 'host' : cfg.auxModel.provider;
+  const directReady =
+    (cfg.auxModel.mode === 'agnes' || cfg.auxModel.mode === 'custom') &&
+    cfg.auxModel.apiBase &&
+    resolveAuxApiKey(cfg, env);
+  if (directReady) {
     auxStream = createOpenAIStream({ cfg, env, fetchFn: options.fetchFn });
-    auxProviderLabel = 'openai-compatible';
+    auxProviderLabel = cfg.auxModel.mode === 'agnes' ? 'agnes' : 'openai-compatible';
   }
 
   const limiter = createRateLimiter({ rpm: cfg.auxModel.rpm, burst: cfg.auxModel.burst }, clock);
@@ -164,7 +172,7 @@ export function createEngine(rawConfig = {}, options = {}) {
         at: clock(),
         channel: 'aux_call',
         provider: auxProviderLabel,
-        model: cfg.auxModel.model,
+        model: cfg.auxModel.mode === 'host' ? 'host' : cfg.auxModel.model,
         inputTokens: result.usage.inputTokens ?? null,
         outputTokens: result.usage.outputTokens ?? null,
         cacheRead: result.usage.cacheReadTokens ?? null,
@@ -177,7 +185,7 @@ export function createEngine(rawConfig = {}, options = {}) {
         at: clock(),
         channel: 'aux_call',
         provider: auxProviderLabel,
-        model: cfg.auxModel.model,
+        model: cfg.auxModel.mode === 'host' ? 'host' : cfg.auxModel.model,
         purpose: `${purpose}-degraded`,
         meta: { degraded: result.degraded, attempts: result.attempts },
       });
@@ -496,7 +504,7 @@ export function createEngine(rawConfig = {}, options = {}) {
         recall: cfg.recall.enabled,
         injectChars: cfg.inject.budgetChars,
         approvalMode: cfg.approval.mode,
-        auxModel: cfg.auxModel.enabled ? `${auxProviderLabel}/${cfg.auxModel.model}` : 'off',
+        auxModel: cfg.auxModel.enabled ? (cfg.auxModel.mode === 'host' ? 'host' : `${auxProviderLabel}/${cfg.auxModel.model}`) : 'off',
         compressToolOutputs: cfg.ledger.compressToolOutputs,
         sync: cfg.sync.enabled ? cfg.sync.backend : 'off',
       },

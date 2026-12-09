@@ -43,6 +43,7 @@ const CONFIG_RULES = {
   'inject.budgetChars': { type: 'number', min: 200, max: 8000 },
   'inject.hardCapChars': { type: 'number', min: 400, max: 20000 },
   'auxModel.enabled': { type: 'boolean' },
+  'auxModel.mode': { type: 'string', oneOf: ['agnes', 'host', 'custom'] },
   'auxModel.provider': { type: 'string', max: 64 },
   'auxModel.model': { type: 'string', max: 120 },
   'auxModel.fallback': { type: 'string', max: 32 },

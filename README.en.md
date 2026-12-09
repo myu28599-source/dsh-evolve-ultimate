@@ -8,13 +8,13 @@
 
 ### Give your Agent a memory of the road it walked — and skills it grew itself
 
-![DSH](https://img.shields.io/badge/DSH-0.2.2--rc.5%20verified-4E9BF1) ![Tests](https://img.shields.io/badge/tests-230%20suite-brightgreen) ![Node](https://img.shields.io/badge/node-%3E%3D24.9-brightgreen) ![License](https://img.shields.io/badge/license-MIT-yellow.svg) ![Telemetry](https://img.shields.io/badge/telemetry-none-blue)
+![DSH](https://img.shields.io/badge/DSH-0.2.2--rc.5%20verified-4E9BF1) ![Tests](https://img.shields.io/badge/tests-239%20suite-brightgreen) ![Node](https://img.shields.io/badge/node-%3E%3D24.9-brightgreen) ![License](https://img.shields.io/badge/license-MIT-yellow.svg) ![Telemetry](https://img.shields.io/badge/telemetry-none-blue)
 
-**Persistent memory · Trajectory-driven skills · Tiered approval · Full audit · Instant rollback (v2.0.0)**
+**Persistent memory · Trajectory-driven skills · Tiered approval · Full audit · Instant rollback (v2.1.0)**
 
-> **Current version `2.0.0`** · verified on **DSH `0.2.2-rc.5`** (2026-11-27) · compatible with `>= 0.2.1-rc.2 < 0.3.0`.
-> **Zero outbound by default.** The only exception is opt-in: if you switch the auxiliary model to a custom OpenAI-compatible API in the settings panel (`auxModel.transport: 'openai'`), distillation samples are sent to the endpoint you configured — nothing is sent anywhere until you enable it and provide a key.
-> **230-test suite**: unit 194 / integration 29 / scenario 7 (1 optional jieba test skipped when `@node-rs/jieba` is not installed).
+> **Current version `2.1.0`** · compatible with `>= 0.2.1-rc.2 < 0.3.0`. Core features were verified on **DSH `0.2.2-rc.5`** (2026-11-27, v2.0.0); the v2.1.0 theme/dock UI changes are covered by the 239-test suite, real-device look pending confirmation.
+> **Agnes direct by default.** Distillation and rerank samples go to `https://apihub.agnes-ai.com/v1` (model `agnes-3.0-flash`) once you enter an Agnes API key in the settings page; with no key configured nothing is sent anywhere and reranking falls back to deterministic RRF. Switch to host mode (`auxModel.mode: 'host'`) for zero outbound (the host's current main model), or to custom mode for an endpoint of your own — these are the only outbound paths (`src/aux-openai.js`).
+> **239-test suite**: unit 203 / integration 29 / scenario 7 (1 optional jieba test skipped when `@node-rs/jieba` is not installed).
 
 📖 **[Full design note](docs/ARCHITECTURE.md)** — data model, event hooks, configuration table, degradation matrix and implementation status.
 🧪 **[Efficacy test](docs/EFFICACY.md)** — real-engine test, no stubs: paraphrased queries 12/12 top-1, injection budget, auto-deposition/rollback end to end, production-DB evidence (sanitized).
@@ -62,7 +62,7 @@ In one sentence: dsh-evolve-ultimate is a DSH (DeepSeek Harness) plugin for DSH 
 ```bash
 git clone https://github.com/myu28599-source/dsh-evolve-ultimate.git
 cd dsh-evolve-ultimate
-npm test        # 230-test suite; npm install only needs optional @node-rs/jieba
+npm test        # 239-test suite; npm install only needs optional @node-rs/jieba
 ```
 
 > No model credentials and no network needed for these commands. Then in DSH: **Plugins → Add plugin → select the `dsh-evolve-ultimate` directory**, restart once. Defaults work; every key in `cordis.patch.yml` is optional.
@@ -92,14 +92,14 @@ npm test        # 230-test suite; npm install only needs optional @node-rs/jieba
 - **🚦 Tiered gates** — control-plane references, prompt hijacking, credential leakage and inline remote execution are scanned before writes; high-risk changes always ask.
 - **⏰ Two safety nets** — session-end reflection plus a 45-minute scheduler with a persistent, idempotent, pausable queue.
 - **🖥️ One graphical panel** — Settings → Evolve handles queue, skills, memories, sync conflicts, audit logs and parameters; saving writes back to `cordis.patch.yml` and restarts once.
-- **📊 Reproducible** — 230-test suite plus an end-to-end check against installed artifacts in a real Electron host (`spike/verify-installed-host.mjs`).
+- **📊 Reproducible** — 239-test suite plus an end-to-end check against installed artifacts in a real Electron host (`spike/verify-installed-host.mjs`).
 
 ## 🩺 Skill audit, hard retirement and the conversation approval inbox (new in v0.4.0)
 
 - **Unified audit** — the patrol `skill_audit` now covers self-deposited skills and DSH native skills alike, each with a 0-100 health score and reasons (low success rate, long disuse, redundant steps, cross-skill overlap `duplicate-of`; native skills also get missing-version / missing-trigger, `stale-content`, `changed-since-last-audit` and `import-diverged`). Native content hashes are snapshotted in the database, so both drift and long-term stillness are detectable.
 - **Graded outcomes, proposals only** — skills still in use but with broken content get a deterministic repair draft (`skill_update`: deduped steps, backfilled trigger, no model call); strong retire signals with a low score archive the skill, everything else is demoted to `stale` watch first; pinned skills are never proposed for retirement. Native skills first get a record-only `native_skill_review` (update / retire / watch) — no file is touched at that stage.
 - **Hard retirement for native skills** — once a high-risk `native_skill_retire` proposal is approved, the skill's **whole directory** is moved into `<dataDir>/quarantine/native-skills/` with a `manifest.json`: never deleted, restorable from the settings page, and the path is verified to sit inside an allowlisted native root before anything moves. Note that a DSH upgrade may reinstall the file — the audit then flags it as `resurrected`, and restore refuses to overwrite the fresh copy (`resurrected-conflict`) until you decide which one wins.
-- **Conversation-page approval inbox** — no more settings-page trips: the composer dock stays a one-line bar (Evolve + a 命令 button) while nothing is pending, and expands into approval cards (kind / risk / waiting time + approve/reject buttons, two-step confirm for high risk) when proposals arrive, collapsing again when the queue empties. It polls every `reminders.dockPollSeconds` (default 60), so proposals the patrol creates mid-session surface on their own; the same digest (total / overdue / escalated) is in the panel snapshot's `reminders` field.
+- **Conversation-page approval inbox** — no more settings-page trips: the composer dock idles as a 44px floating `E` ball (tap it for the commands) while nothing is pending, and pops open into approval cards (kind / risk / waiting time + approve/reject buttons, two-step confirm for high risk) when proposals arrive, collapsing again when the queue empties. It polls every `reminders.dockPollSeconds` (default 60), so proposals the patrol creates mid-session surface on their own; the same digest (total / overdue / escalated) is in the panel snapshot's `reminders` field.
 
 ## 🩹 A deduped proposal no longer sinks the task (fixed in v2.0.0)
 
@@ -119,6 +119,13 @@ Some memories rot: versions move on, prices change, and "the best X" is dethrone
 - **Verify-first note on injection** — an overdue, unreviewed volatile memory that gets injected into a session carries "（⚠ 此记忆可能已过时，使用前先核对）" after its body (on the injected copy only, rendered after truncation so the budget ladder cannot cut it away). Not-yet-due tags stay silent.
 - **Legacy backfill** — memories written before tagging existed are classified by the patrol based on age: an old row referencing external entities becomes due immediately and gets a review proposal, capped at 10 backfills per pass so the queue never floods.
 - **Humans override** — each memory row in the settings page has a volatility toggle (short → medium → off); manual tags (`manual`) are never overwritten by automatic reclassification on update. The whole system can be switched off with `volatility.enabled` (existing tags are kept), and the cycles are tuned by `volatility.shortDays` / `volatility.mediumDays`.
+
+## 🆕 v2.1.0: host-theme settings, three-mode aux model, mobile layout, floating-ball dock
+
+- **Settings follow the host theme** — the panel no longer hard-codes dark: it reads `body[data-ds-dark-theme]` (watched with a MutationObserver), falls back to `prefers-color-scheme`, and defaults to dark. The light theme uses a light canvas, dark text and deeper accent colours; both token sets live in `client.js` and every style reads them.
+- **Aux model in three modes** — `auxModel.mode`: `agnes` (default, free Agnes direct: `https://apihub.agnes-ai.com/v1` and `agnes-3.0-flash` are prefilled, you only enter an API key; it does not depend on Agnes being configured in the host; `https://api.agnes-ai.cn/v1` is the China alternative), `host` (the DSH host's current main model — provider/model are omitted from requests so the host resolves them), `custom` (your own OpenAI-compatible API, everything filled in by hand). The settings page shows/hides fields per mode, and the test button works in `agnes`/`custom` and is disabled in `host`. Existing configs migrate automatically: `transport=host` + `provider=agnes` → `agnes` (address filled in, an explicit address/key kept); `transport=openai` → `custom`; `transport=host` + another provider → `host`.
+- **Mobile layout** — memory/skill/audit rows wrap on narrow screens, the `hits n · time` span never stacks vertically, search selects no longer overflow, and detail panels get a prominent ✕ in the top-right corner plus a full-width "收起详情" button (tapping the title row to collapse still works).
+- **Floating-ball dock** — with nothing pending the composer dock is just a 44px `E` ball (no full row under the input box); tap it for the commands. When proposals arrive it pops open into approval cards with a 220ms fade/slide entrance, and returns to the ball once the queue clears. `dockEnabled=false` still hides the dock, and `reminders.enabled=false` keeps the legacy command strip.
 
 ## 🧰 Tool surface (13 `evolve_*` tools)
 

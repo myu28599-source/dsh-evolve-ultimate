@@ -13,6 +13,8 @@
  * endpoint + key. The API key is never written to logs or error messages.
  */
 
+import { AGNES_API_BASE, AGNES_MODEL } from './config.js';
+
 /** The key configured in the panel wins; the named env var is the fallback. */
 export function resolveAuxApiKey(cfg, env = process.env) {
   const direct = String(cfg?.auxModel?.apiKey ?? '').trim();
@@ -162,14 +164,23 @@ export function createOpenAIStream({ cfg, env = process.env, fetchFn = globalThi
  */
 export async function testAuxConnection({ cfg, env = process.env, fetchFn = globalThis.fetch, now = () => Date.now() } = {}) {
   const aux = cfg?.auxModel ?? {};
-  if (aux.transport !== 'openai') {
+  if (aux.mode === 'host') {
     return { ok: false, error: '当前接入方式是 DSH 宿主模型，没有可测试的自定义 API' };
   }
-  if (!String(aux.apiBase ?? '').trim()) return { ok: false, error: '未填写 API 地址' };
-  if (!String(aux.model ?? '').trim()) return { ok: false, error: '未填写模型名' };
-  const key = resolveAuxApiKey(cfg, env);
+  // Agnes mode presets its address/model; fill them here too so an
+  // un-normalized config (e.g. straight from a panel patch) tests the same
+  // endpoint normalizeConfig() would produce.
+  const effective = { ...aux };
+  if (aux.mode === 'agnes') {
+    if (!String(effective.apiBase ?? '').trim()) effective.apiBase = AGNES_API_BASE;
+    if (!String(effective.model ?? '').trim()) effective.model = AGNES_MODEL;
+  }
+  const testCfg = { ...cfg, auxModel: effective };
+  if (!String(effective.apiBase ?? '').trim()) return { ok: false, error: '未填写 API 地址' };
+  if (!String(effective.model ?? '').trim()) return { ok: false, error: '未填写模型名' };
+  const key = resolveAuxApiKey(testCfg, env);
   if (!key) return { ok: false, error: '未配置 API Key（面板填写或设置环境变量）' };
-  const stream = createOpenAIStream({ cfg, env, fetchFn });
+  const stream = createOpenAIStream({ cfg: testCfg, env, fetchFn });
   const started = now();
   try {
     let text = '';
@@ -182,7 +193,7 @@ export async function testAuxConnection({ cfg, env = process.env, fetchFn = glob
     })) {
       if (chunk?.type === 'text-delta') text += chunk.text;
     }
-    return { ok: true, model: String(aux.model), latencyMs: Math.max(0, now() - started), reply: text.slice(0, 40) };
+    return { ok: true, model: String(effective.model), latencyMs: Math.max(0, now() - started), reply: text.slice(0, 40) };
   } catch (error) {
     return { ok: false, error: redact(error?.message ?? error, key) };
   }

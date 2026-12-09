@@ -8,12 +8,12 @@
 
 ### 让 Agent 记住走过的路，也长出自己的技能
 
-![DSH](https://img.shields.io/badge/DSH-0.2.2--rc.5%20verified-4E9BF1) ![Tests](https://img.shields.io/badge/tests-230%20suite-brightgreen) ![Node](https://img.shields.io/badge/node-%3E%3D24.9-brightgreen) ![License](https://img.shields.io/badge/license-MIT-yellow.svg) ![Telemetry](https://img.shields.io/badge/telemetry-none-blue)
+![DSH](https://img.shields.io/badge/DSH-0.2.2--rc.5%20verified-4E9BF1) ![Tests](https://img.shields.io/badge/tests-239%20suite-brightgreen) ![Node](https://img.shields.io/badge/node-%3E%3D24.9-brightgreen) ![License](https://img.shields.io/badge/license-MIT-yellow.svg) ![Telemetry](https://img.shields.io/badge/telemetry-none-blue)
 
-**长期记忆 · 技能自沉淀 · 轨迹统计 · 分级审批 · 全程审计 · 随时回滚（v2.0.0）**
+**长期记忆 · 技能自沉淀 · 轨迹统计 · 分级审批 · 全程审计 · 随时回滚（v2.1.0）**
 
-> **当前版本 `2.0.0`** · 已在 **DSH `0.2.2-rc.5`** 真机验证（2026-11-27）· 兼容 `>= 0.2.1-rc.2 < 0.3.0`。
-> **230 项测试（unit 194 / integration 29 / scenario 7）**：全套通过（未安装可选 `@node-rs/jieba` 时跳过 1 项 jieba 专项测试）。
+> **当前版本 `2.1.0`** · 兼容 `>= 0.2.1-rc.2 < 0.3.0`。核心功能已在 **DSH `0.2.2-rc.5`** 真机验证（2026-11-27，v2.0.0）；v2.1.0 的主题/dock 界面改动由 239 项测试覆盖，真机观感待确认。
+> **239 项测试（unit 203 / integration 29 / scenario 7）**：全套通过（未安装可选 `@node-rs/jieba` 时跳过 1 项 jieba 专项测试）。
 
 📖 **[完整设计说明](docs/ARCHITECTURE.md)** —— 数据模型 / 事件钩子 / 配置全表 / 失败降级 / 实现状态。
 🧪 **[实效实测](docs/EFFICACY.md)** —— 不用测试桩直驱真实引擎：改述查询 12/12 top1、注入预算、自动沉淀/回滚全链路、生产库证据（脱敏）。
@@ -62,7 +62,7 @@
 ```powershell
 git clone https://github.com/myu28599-source/dsh-evolve-ultimate.git
 cd dsh-evolve-ultimate
-npm test        # 230 项测试；install 只需要可选依赖 @node-rs/jieba
+npm test        # 239 项测试；install 只需要可选依赖 @node-rs/jieba
 ```
 
 > 上面三条**不需要模型凭据、不需要联网**。然后在 DSH：**Plugins → Add plugin → 选择 `dsh-evolve-ultimate` 目录**，重启一次 DSH 即可；默认配置可用，`cordis.patch.yml` 里的键都是可选项。
@@ -100,14 +100,14 @@ npm test        # 230 项测试；install 只需要可选依赖 @node-rs/jieba
 - **🚦 分级门禁**——控制面引用 / 指令劫持 / 凭据泄漏 / 内联远程执行，写入前扫描命中即拦；高危变更永远人工确认。
 - **⏰ 双保险兜底**——会话结束立即复盘；另有独立的 45 分钟低频调度器扫未复盘会话（支持从 `sessionQuery` 回填历史轨迹）、积压提案、记忆衰减、技能体检，队列落盘、幂等、可暂停。
 - **🖥️ 图形面板**——**设置 → Evolve** 一块面板管完队列、技能、记忆、同步冲突、审计日志、参数；保存写回 `cordis.patch.yml` 并自动重启一次。
-- **📊 可复现验证**——230 项测试（`npm test`）+ 真实 Electron 宿主运行时的安装产物链路（`spike/verify-installed-host.mjs`）。
+- **📊 可复现验证**——239 项测试（`npm test`）+ 真实 Electron 宿主运行时的安装产物链路（`spike/verify-installed-host.mjs`）。
 
 ## 🩺 技能审计、硬退役与会话页待批收件箱（v0.4.0 新增）
 
 - **统一审计**——巡逻的 `skill_audit` 现在同时审自沉淀技能与 DSH 官方技能：每项产出 0-100 健康分与原因（低成功率、长期未用、重复步骤、跨技能内容重叠 `duplicate-of`；官方技能另有缺版本/缺触发条件、内容长期未变 `stale-content`、官方已更新 `changed-since-last-audit`、导入副本已分叉 `import-diverged`）。官方技能的内容哈希会快照进数据库，变化与长期不变都可检出。
 - **分级处置**——审计结论只走提案：还在被用但内容坏了的自技能生成确定性修订草案（`skill_update`，去重步骤+补触发条件，不依赖模型）；退役信号强且分数低的进 `archived`，其余先标 `stale` 观察；置顶技能永不被提退役。官方技能先走 `native_skill_review` 记录处置意见（update / retire / watch），不直接动文件。
 - **官方技能硬退役**——`native_skill_retire`（高危提案）批准后，官方技能的**整个目录**被移到 `<dataDir>/quarantine/native-skills/` 隔离区并写 `manifest.json`，不删除、可从设置页一键恢复；隔离前会校验路径必须落在官方技能根目录内。注意：DSH 升级可能把官方技能文件重新放回——审计会把这种情况检出为 `resurrected`，且恢复时拒绝覆盖新文件（`resurrected-conflict`），先由你决定保留哪份。
-- **会话页待批收件箱**——不用再去设置页翻队列：会话输入框下方的 dock 平时只占一行小条（Evolve +「命令」），有待批提案时自动展开成审批卡（类型/风险/等待时长 + 批准/拒绝按钮，高危需二次确认），批完自动收起；dock 每 `reminders.dockPollSeconds` 秒（默认 60）轮询一次，巡逻在会话中途产生的新提案也会自己冒出来。待批摘要（总数/超时数/是否升级）同时出现在设置页快照的 `reminders` 字段。
+- **会话页待批收件箱**——不用再去设置页翻队列：会话输入框下方的 dock 平时只剩一个 44px 悬浮球待机（点开看命令），有待批提案时自动展开成审批卡（类型/风险/等待时长 + 批准/拒绝按钮，高危需二次确认），批完自动收起；dock 每 `reminders.dockPollSeconds` 秒（默认 60）轮询一次，巡逻在会话中途产生的新提案也会自己冒出来。待批摘要（总数/超时数/是否升级）同时出现在设置页快照的 `reminders` 字段。
 
 ## 🩹 去重提案不再拖垮任务（v2.0.0 修复）
 
@@ -127,6 +127,13 @@ npm test        # 230 项测试；install 只需要可选依赖 @node-rs/jieba
 - **注入时提醒核对**——已到期未复核的易过期记忆被注入会话时，正文后会附「（⚠ 此记忆可能已过时，使用前先核对）」（附在注入副本上，不改库里正文，且渲染在截断之后不会被预算切掉）；未到期的不加标记，不制造噪音。
 - **老库兜底补标**——升级前写入、从未打标的旧记忆，巡逻会按年龄补标：引用外部实体且已超龄的会立刻到期并提复核，每轮最多补 10 条，不会一次性淹没队列。
 - **人工覆盖优先**——设置页记忆行有「标易过期」按钮，可在短期 / 中期 / 关闭间轮换；人工标记（`manual`）不会被内容更新时的自动重分类覆盖。整套机制可用 `volatility.enabled` 关闭（已打的标保留），周期由 `volatility.shortDays` / `volatility.mediumDays` 调整。
+
+## 🆕 v2.1.0：跟随宿主主题、精读模型三档、手机端适配、悬浮球 dock
+
+- **设置页跟随宿主主题**——面板不再写死深色：读 `body[data-ds-dark-theme]`（MutationObserver 监听变化），兜底 `prefers-color-scheme`，默认深色。浅色主题下用浅底、深色文字与加深的主色，两套令牌都在 `client.js` 里，样式全部走令牌。
+- **精读模型改成三档**——`auxModel.mode`：`agnes`（默认，Agnes 免费直连：地址 `https://apihub.agnes-ai.com/v1`、模型 `agnes-3.0-flash` 已预填，只填 API Key，不依赖宿主配没配 Agnes；中国站 `https://api.agnes-ai.cn/v1` 备选）、`host`（DSH 宿主当前主模型，请求里不带 provider/model，由宿主解析）、`custom`（自定义 OpenAI 兼容 API，全部自己填）。设置页按档位显隐字段，测试按钮在 `agnes`/`custom` 下可用、`host` 下禁用。老配置自动迁移：`transport=host` + `provider=agnes` → `agnes`（地址补填，已填的地址/Key 保留）；`transport=openai` → `custom`；`transport=host` + 其他 provider → `host`。
+- **手机端适配**——记忆/技能/审计行的标题与按钮组窄屏可换行，`命中 n · 时间` 永不竖排，搜索下拉不溢出；详情面板右上角有显眼的 ✕，底部有一条整宽「收起详情」按钮（点标题行收起保留）。
+- **会话页 dock 改成悬浮球**——无待批时只剩一个 44px 的 `E` 悬浮球待机（不占输入框下方一整行），点开看命令；有待批时自动弹出审批卡（220ms 淡入动画）；批完回到悬浮球。`dockEnabled=false` 仍隐藏 dock；`reminders.enabled=false` 时保持原来的命令小条。
 
 ## 🗺️ 插件全景
 
@@ -180,7 +187,7 @@ DeepSeek Harness (cordis)
 
 ### 2. `auxModel.fallback` 被归一化锁死为 `deterministic`
 
-配置里写 `auxFallback: <别的模型>` 不会生效——`normalizeConfig()` 强制 `fallback = 'deterministic'`。这是有意设计：精读是可选增强，不是第二个账单来源。可用写法是 `auxModel: agnes/agnes-3.0-flash` 这个简写，或对象形式 `auxModel: { provider, model, rpm, ... }`。
+配置里写 `auxFallback: <别的模型>` 不会生效——`normalizeConfig()` 强制 `fallback = 'deterministic'`。这是有意设计：精读是可选增强，不是第二个账单来源。可用写法是 `auxModel: { mode, ... }` 三档（`agnes` / `host` / `custom`，见下）；老简写 `auxModel: agnes/agnes-3.0-flash` 仍可用，升级后自动落到 Agnes 预设。
 
 ### 3. `night_window` 是「重型任务允许窗口」，不是停机时间
 
@@ -188,7 +195,7 @@ DeepSeek Harness (cordis)
 
 ### 4. 默认零外呼；唯一的出口是你亲手打开的辅助模型 API
 
-插件默认不发任何网络请求：沉淀与精读默认走 DSH 宿主已配置的模型。自 v0.3.0 起，设置面板可把辅助模型切换为「自定义 API（OpenAI 兼容）」（`auxModel.transport: 'openai'`），此时 `src/aux-openai.js` 会把沉淀用的会话样本发送到**你自己填写的地址**——这是运行时唯一的对外通道，且必须由你主动启用并提供 Key（面板填写或环境变量）才存在。除此之外，`spike/probe-aux-live.mjs` 是人工调试用的真实 provider 探针（不在 `package.json` 的 `files` 里，运行时不会加载）。判断「无外呼」应 grep `src/` 与 `index.js`，而不是整个仓库。
+插件默认走 **Agnes 免费直连**（`auxModel.mode: 'agnes'`）：沉淀与精读把会话样本发送到 `https://apihub.agnes-ai.com/v1`（模型 `agnes-3.0-flash`），前提是你在设置页填了 Agnes API Key；没填 Key 时不发任何网络请求，精读退回确定性 RRF。切到「DSH 宿主模型」（`mode: 'host'`）后恢复零外呼——走宿主已配置的当前主模型；「自定义 API」（`mode: 'custom'`）则发往**你自己填写的地址**。这三档是运行时唯一的对外通道（`src/aux-openai.js`），直连只在你启用对应模式并提供 Key 后才存在。除此之外，`spike/probe-aux-live.mjs` 是人工调试用的真实 provider 探针（不在 `package.json` 的 `files` 里，运行时不会加载）。判断「无外呼」应 grep `src/` 与 `index.js`，而不是整个仓库。
 
 ## 🧰 工具面（13 个 `evolve_*`）
 

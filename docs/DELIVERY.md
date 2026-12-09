@@ -1,5 +1,13 @@
 # 增量交付记录
 
+## v2.1.0（主题跟随 + 精读三档 + 手机端适配 + 悬浮球 dock，2026-12-09）
+
+- **设置页跟随宿主主题**：`client.js` 的 `T` 拆成 `T_DARK`（现值原样）+ `T_LIGHT`；新增 `useHostTheme()`，优先读 `body[data-ds-dark-theme]`（MutationObserver 监听），兜底 `matchMedia('(prefers-color-scheme: light)')`，默认深色。`PANEL`/`CARD`/`BTN`/`INPUT` 等样式常量改成 `T` 的函数、渲染时取值，`GRAD_BG`/`GRAD_HEAD`/`#ffffff` 全部走令牌；grep 核查后 `client.js` 的 `#` 色值只剩两套令牌定义。
+- **精读模型三档**：`src/config.js` 新增 `auxModel.mode`（`agnes`/`host`/`custom`，默认 `agnes`）与 `AGNES_API_BASE`（`https://apihub.agnes-ai.com/v1`，中国站 `https://api.agnes-ai.cn/v1` 备选）；`normalizeConfig()` 在 merge 后做迁移（显式 mode 优先；`transport=openai` → custom；`transport=host` + agnes → agnes，地址补填、已填地址/Key 保留；`transport=host` + 其他 provider → host，provider/model 置空；字符串简写仍支持）。`src/rerank.js` 新增 `auxRequestIdentity()`：host 模式三个调用点省略 provider/model。`index.js` 按 mode 选流：agnes/custom 有地址+Key 时直连（账本记 `agnes` / `openai-compatible`），否则回落宿主 stream；host 模式恒走宿主 stream，状态行记 `host`。`src/aux-openai.js` 的 `testAuxConnection` 改判 mode（agnes/custom 可测，agnes 缺地址/模型时先补预设；host 返回“没有可测试的自定义 API”）。`src/panel.js` 白名单加 `auxModel.mode`。`client.js` 设置页按 mode 显隐字段（`visibleSettingsFields(mode)` 纯函数，可测）：agnes 只留 Key + 预设说明，host 只留说明，custom 全字段；测试按钮改名“测试精读模型连接”，host 下禁用。`cordis.patch.yml` 示例改新写法。README（中/英）同步改写，隐私段落更新：默认 Agnes 直连下沉淀样本会发往 Agnes 地址（需填 Key；未填 Key 不发任何请求），host 恢复零外呼。
+- **手机端适配**：记忆/技能/审计行的标题容器与按钮组加 `flexWrap` 换行，标题 `flex: 1 1 220px` + `minWidth: 0`，`命中/时间` 加 `whiteSpace: nowrap`，搜索区 select 改 `flex: 1 1 140px`，同步冲突行同改。详情面板（记忆/技能）加右上角 ✕ 关闭按钮与底部整宽“收起详情”按钮，点标题行收起保留。
+- **dock 悬浮球**：无待批且提醒开启时不再渲染整条瘦条，改为 44px 固定位置 `E` 圆球（`position: fixed, right: 16, bottom: 84`）；点球展开命令 chips，处理完（提案清零）回待机；有待批仍自动弹出审批卡；展开/收起用 220ms `opacity`+`transform` 入场动画（`@keyframes evolve-dock-in`，首次渲染时注入一次）；`dockEnabled=false` 仍返回 null；`reminders.enabled=false` 时保持原命令小条。注意：`position: fixed` 在 `conversation.composer.dock` 插槽里是否会被裁剪未在真机验证（若被裁剪，改插槽内右对齐小圆球）。
+- **版本与测试**：`package.json`、README.md、README.en.md 同步为 2.1.0；`docs/ARCHITECTURE.md`、`docs/DETAIL.md` 精读相关行同步；`cordis.patch.yml` 示例更新。全量 `npm test`：239 项，238 通过 / 1 跳过（可选 jieba）/ 0 失败；基线 230 项（229 通过 / 1 跳过 / 0 失败），新增 9 项测试（mode 迁移、agnes/custom 测试连接、host 请求省略 provider/model、字段显隐、悬浮球、审批卡弹出、panel 白名单）。
+
 ## 增量 6（去重提案卡死修复，2026-12-08，并入 v2.0.0）
 
 **症状**：`reflect_session` 调度任务成批 `failed`，`last_error` 全是 `evolve: memory not created (near-duplicate)`。同时库里堆着一批 `status='approved'` 但 `payload_json` 里没有 `_applied` 的提案——既不再被应用、也不会回到待批队列。生产库实测：63 条失败任务、219 条卡死提案，且这 219 条的标题**只有一种**（`重复错误：tool`）。

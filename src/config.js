@@ -7,6 +7,11 @@
  * `cordis.patch.yml`, which survives upgrades.
  */
 
+export const AGNES_API_BASE = 'https://apihub.agnes-ai.com/v1';
+export const AGNES_MODEL = 'agnes-3.0-flash';
+// China-hosted Agnes endpoint, kept as a documented alternative (not the default).
+export const AGNES_API_BASE_CN = 'https://api.agnes-ai.cn/v1';
+
 export const DEFAULT_CONFIG = {
   enabled: true,
   dataDir: '',
@@ -36,13 +41,21 @@ export const DEFAULT_CONFIG = {
   },
   auxModel: {
     enabled: 'auto',
+    // Three mutually exclusive modes (v2.1.0):
+    //   'agnes'  — OpenAI-compatible direct call to Agnes (recommended):
+    //              apiBase/model are preset, the user only fills the API key.
+    //   'host'   — the DSH host's current main model; provider/model are
+    //              omitted from the request so the host picks its default.
+    //   'custom' — a user-supplied OpenAI-compatible endpoint; all fields
+    //              are blank unless the user fills them.
+    mode: 'agnes',
     provider: 'agnes',
-    model: 'agnes-3.0-flash',
-    // 'host' routes aux calls through the Harness-provided stream; 'openai'
-    // calls an OpenAI-compatible endpoint directly (see src/aux-openai.js).
-    // Direct mode is opt-in and is the plugin's only outbound HTTP path.
-    transport: 'host',
-    apiBase: '',
+    model: AGNES_MODEL,
+    // 'openai' calls an OpenAI-compatible endpoint directly (see
+    // src/aux-openai.js). Direct mode is the plugin's only outbound HTTP
+    // path; 'host' routes aux calls through the Harness-provided stream.
+    transport: 'openai',
+    apiBase: AGNES_API_BASE,
     apiKey: '',
     apiKeyEnv: '',
     fallback: 'deterministic',
@@ -206,6 +219,50 @@ export function normalizeConfig(raw = {}) {
     source.auxModel = { ...(typeof source.auxModel === 'object' ? source.auxModel : {}), fallback: source.auxFallback };
   }
   const cfg = mergeConfig(DEFAULT_CONFIG, source ?? {});
+  // --- auxModel.mode migration (v2.1.0) ---------------------------------
+  // An explicit mode wins. Otherwise infer from what the user actually
+  // wrote (raw input, not merged defaults, so the new agnes default does
+  // not swallow an explicit `transport: 'openai'` custom setup):
+  //   transport=openai            -> custom
+  //   transport=host + provider=agnes (or nothing specified) -> agnes
+  //   transport=host + other provider -> host
+  //   an invalid mode value falls through to the same inference.
+  const rawAux = isPlainObject(source.auxModel) ? source.auxModel : {};
+  const explicitMode = typeof rawAux.mode === 'string' ? rawAux.mode.trim() : '';
+  const rawTransport = typeof rawAux.transport === 'string' ? rawAux.transport.trim() : '';
+  const rawProvider = typeof rawAux.provider === 'string' ? rawAux.provider.trim() : '';
+  let auxMode;
+  if (explicitMode === 'agnes' || explicitMode === 'host' || explicitMode === 'custom') {
+    auxMode = explicitMode;
+  } else if (rawTransport === 'openai') {
+    auxMode = 'custom';
+  } else if (rawProvider && rawProvider !== 'agnes') {
+    auxMode = 'host';
+  } else {
+    auxMode = 'agnes';
+  }
+  cfg.auxModel.mode = auxMode;
+  if (auxMode === 'agnes') {
+    cfg.auxModel.transport = 'openai';
+    cfg.auxModel.provider = 'agnes';
+    cfg.auxModel.model = AGNES_MODEL;
+    // A user-supplied apiBase/apiKey is always kept; only fill the default
+    // address when nothing was given.
+    if (!String(cfg.auxModel.apiBase ?? '').trim()) cfg.auxModel.apiBase = AGNES_API_BASE;
+  } else if (auxMode === 'host') {
+    cfg.auxModel.transport = 'host';
+    // Host mode uses the host's current main model: provider/model are
+    // omitted from aux requests (see src/rerank.js auxRequestIdentity).
+    cfg.auxModel.provider = '';
+    cfg.auxModel.model = '';
+  } else {
+    cfg.auxModel.transport = 'openai';
+    // Custom mode never pre-fills anything: blank out the agnes preset
+    // values the merge pulled in for fields the user did not supply.
+    if (rawAux.apiBase === undefined) cfg.auxModel.apiBase = '';
+    if (rawAux.model === undefined) cfg.auxModel.model = '';
+    if (rawAux.provider === undefined) cfg.auxModel.provider = '';
+  }
   // Scheduler keys are documented in snake_case (as configured in the patch);
   // camelCase aliases are accepted so either spelling works.
   const schedulerAliases = {
@@ -258,7 +315,12 @@ export function normalizeConfig(raw = {}) {
   if (!Array.isArray(cfg.inject.tiers) || cfg.inject.tiers.length === 0) {
     cfg.inject.tiers = structuredCloneSafe(DEFAULT_CONFIG.inject.tiers);
   }
-  if (cfg.auxModel.enabled === 'auto') cfg.auxModel.enabled = Boolean(cfg.auxModel.model);
+  if (cfg.auxModel.enabled === 'auto') {
+    // Host mode has no model of its own: 'auto' means on whenever the host
+    // stream exists (availability is decided in index.js). Agnes mode always
+    // has its preset model; custom mode needs a model configured.
+    cfg.auxModel.enabled = cfg.auxModel.mode === 'host' ? true : Boolean(cfg.auxModel.model);
+  }
   return cfg;
 }
 

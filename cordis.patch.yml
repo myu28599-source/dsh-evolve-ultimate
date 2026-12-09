@@ -11,8 +11,13 @@
         inject:
           budgetChars: 1200
           hardCapChars: 2400
-        # 精读模型：agnes/agnes-3.0-flash；回退只有确定性 RRF，不依赖第二个免费模型
-        auxModel: agnes/agnes-3.0-flash
+        # 精读模型（三档，默认 Agnes 免费）：mode: agnes（直连 Agnes，只填 Key）
+        # / host（DSH 宿主当前主模型）/ custom（自定义 OpenAI 兼容 API）。
+        # 回退只有确定性 RRF，不依赖第二个免费模型。老写法
+        # auxModel: agnes/agnes-3.0-flash 仍可用，会自动落到 Agnes 预设。
+        auxModel:
+          mode: agnes
+          # apiKey: <你的 Agnes API Key>
         auxFallback: deterministic
         auxRateLimitRpm: 10
         approval:
