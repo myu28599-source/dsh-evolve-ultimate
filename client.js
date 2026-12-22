@@ -439,17 +439,23 @@ window.__ModuleLoader__.load({
       );
 
       const load = React.useCallback(() => {
-        return fetch(STATE_ROUTE, { headers: { accept: 'application/json' } })
+        return fetch(STATE_ROUTE, { headers: { accept: 'application/json' }, credentials: 'same-origin' })
           .then((response) => (response.ok ? response.json() : Promise.reject(new Error(`HTTP ${response.status}`))))
           .then((payload) => {
             if (!alive.current) return;
-            if (!payload || !payload.ok) return setOffline(true);
+            if (!payload || !payload.ok) {
+              setError(String((payload && payload.error) || '后端返回异常响应'));
+              return setOffline(true);
+            }
             setState(payload);
             setOffline(false);
             setError('');
           })
-          .catch(() => {
-            if (alive.current) setOffline(true);
+          .catch((err) => {
+            if (alive.current) {
+              setError(String(err && err.message ? err.message : err || '网络请求失败'));
+              setOffline(true);
+            }
           });
       }, []);
 
@@ -1500,7 +1506,8 @@ window.__ModuleLoader__.load({
           'div',
           { style: PANEL() },
           h('span', { style: { color: T.secondary, fontSize: 13 } }, 'Evolve 面板未连接（插件可能正在重启，或当前 profile 没有 Web 服务）。'),
-          h('button', { type: 'button', style: BTN(), onClick: () => panel.load() }, '重试'),
+          panel.error ? h('span', { style: { color: T.error, fontSize: 12, fontFamily: FONT_MONO } }, `原因：${panel.error}`) : null,
+          h('button', { type: 'button', style: { ...BTN(), alignSelf: 'flex-start' }, onClick: () => panel.load() }, '重试'),
         );
       }
       if (!state) {
