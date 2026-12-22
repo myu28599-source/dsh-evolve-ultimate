@@ -838,7 +838,7 @@ function sendJson(res, status, payload) {
  */
 export function installPanelRoutes({ ctx, engine, service, log = () => {} }) {
   const attach = (scoped) => {
-    const webServer = (scoped && scoped.webServer) || service?.(scoped ?? ctx, 'webServer');
+    const webServer = service?.(scoped ?? ctx, 'webServer');
     if (!webServer?.register) return;
     const { db, cfg, tokenizer } = engine;
     const mount = (path, handler) =>

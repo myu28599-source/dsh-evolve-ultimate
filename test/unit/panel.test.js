@@ -345,6 +345,42 @@ test('panel: routes mount on the Host web server and answer JSON', async () => {
   assert.equal(JSON.parse(actionRes.body).ok, false);
 });
 
+test('panel: installPanelRoutes does not throw when ctx.webServer getter forbids un-injected property access', () => {
+  const { engine } = makeEngine();
+  const routes = [];
+  const webServer = {
+    register(route) {
+      routes.push(route.path);
+      return () => {};
+    },
+  };
+  const ctx = {
+    effect(fn) {
+      fn();
+      return () => {};
+    },
+    get(name) {
+      return name === 'webServer' ? webServer : undefined;
+    },
+    get webServer() {
+      throw new Error('cannot get property "webServer" without inject');
+    },
+  };
+  const service = (target, name) => {
+    try {
+      const value = target?.[name];
+      if (value !== undefined) return value;
+    } catch {
+      /* forbidden property access */
+    }
+    return target?.get?.(name);
+  };
+  const mounted = installPanelRoutes({ ctx, engine, service });
+  assert.equal(mounted, true);
+  assert.deepEqual(routes.sort(), [ROUTES.action, ROUTES.config, ROUTES.state].sort());
+  engine.db.close();
+});
+
 test('panel: search-memories, pin/unpin, restore-memory, get-skill and audit work end to end', () => {
   const { engine } = makeEngine();
   seed(engine);
