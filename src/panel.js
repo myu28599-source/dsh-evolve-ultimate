@@ -160,6 +160,7 @@ export function panelState({ db, cfg, engine, clock = () => Date.now(), env = pr
     `SELECT
        (SELECT COUNT(*) FROM memory) AS memories,
        (SELECT COUNT(*) FROM memory WHERE status = 'active') AS memories_active,
+       (SELECT COUNT(*) FROM memory WHERE status = 'archived') AS memories_archived,
        (SELECT COUNT(*) FROM skill) AS skills,
        (SELECT COUNT(*) FROM skill WHERE status = 'active') AS skills_active,
        (SELECT COUNT(*) FROM proposal WHERE status = 'pending') AS pending,
@@ -453,7 +454,7 @@ export function runPanelAction({ db, cfg, engine, tokenizer, clock = () => Date.
         return { ok: false, error: '物理删除未启用：需要 security.physicalDelete = explicit' };
       }
       if (!input.id) return { ok: false, error: '缺少记忆 id' };
-      if (String(input.confirm ?? '').toUpperCase() !== 'DELETE') {
+      if (String(input.confirm ?? '').trim().toUpperCase() !== 'DELETE') {
         return { ok: false, error: '请输入 DELETE 以确认永久删除' };
       }
       const row = getMemory(db, String(input.id));
@@ -488,6 +489,45 @@ export function runPanelAction({ db, cfg, engine, tokenizer, clock = () => Date.
         ok: true,
         state: panelState({ db, cfg, engine, clock, env, home }),
         purged: approved?.applied?.purged ?? null,
+      };
+    }
+    if (action === 'purge-archived-memories') {
+      if (cfg.security?.physicalDelete !== 'explicit') {
+        return { ok: false, error: '物理删除未启用：需要 security.physicalDelete = explicit' };
+      }
+      if (String(input.confirm ?? '').trim().toUpperCase() !== 'DELETE') {
+        return { ok: false, error: '请输入 DELETE 以确认清空全部已归档记忆' };
+      }
+      const archivedRows = db.all("SELECT id, project_id, title FROM memory WHERE status = 'archived' LIMIT 200");
+      let purgedCount = 0;
+      for (const row of archivedRows) {
+        const created = createProposal(
+          db,
+          cfg,
+          {
+            kind: 'physical_delete',
+            projectId: row.project_id,
+            origin: 'panel',
+            confidence: 1,
+            payload: { target: 'memory', id: row.id, reason: 'settings page: purge archived memories' },
+            now,
+          },
+          deps,
+        );
+        if (!created.ok || created.path !== 'ask') continue;
+        approveProposal(
+          db,
+          cfg,
+          created.proposal.id,
+          { actor: 'user', note: 'settings page: purge archived memories', now },
+          deps,
+        );
+        purgedCount += 1;
+      }
+      return {
+        ok: true,
+        state: panelState({ db, cfg, engine, clock, env, home }),
+        purgedCount,
       };
     }
     if (action === 'import-native-skill') {

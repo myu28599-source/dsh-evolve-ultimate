@@ -406,3 +406,55 @@ test('panel: search-memories, pin/unpin, restore-memory, get-skill and audit wor
   assert.deepEqual(pinnedSkill.state.skills[0].versions, [1, 2]);
   engine.db.close();
 });
+
+test('panel: delete-memory accepts trimmed lowercase delete and purge-archived-memories clears only archived rows', () => {
+  const { engine } = makeEngine();
+  const project = seed(engine);
+  remember(engine.db, engine.tokenizer, engine.cfg, {
+    projectId: project.id,
+    kind: 'fact',
+    title: '归档待删一',
+    body: '第一条已归档记忆',
+    now: 100,
+  });
+  remember(engine.db, engine.tokenizer, engine.cfg, {
+    projectId: project.id,
+    kind: 'fact',
+    title: '归档待删二',
+    body: '第二条已归档记忆',
+    now: 200,
+  });
+  const m1 = engine.db.get("SELECT id FROM memory WHERE title = '归档待删一'");
+  const m2 = engine.db.get("SELECT id FROM memory WHERE title = '归档待删二'");
+  runPanelAction({ db: engine.db, cfg: engine.cfg, engine, tokenizer: engine.tokenizer, body: { action: 'archive-memory', id: m1.id } });
+  runPanelAction({ db: engine.db, cfg: engine.cfg, engine, tokenizer: engine.tokenizer, body: { action: 'archive-memory', id: m2.id } });
+
+  const stateBefore = panelState({ db: engine.db, cfg: engine.cfg, engine });
+  assert.equal(stateBefore.counts.memories_archived, 2);
+
+  // Single delete with trimmed lowercase confirm
+  const single = runPanelAction({
+    db: engine.db,
+    cfg: engine.cfg,
+    engine,
+    tokenizer: engine.tokenizer,
+    body: { action: 'delete-memory', id: m1.id, confirm: '  delete  ' },
+  });
+  assert.equal(single.ok, true);
+  assert.equal(getMemory(engine.db, m1.id), undefined);
+  assert.equal(single.state.counts.memories_archived, 1);
+
+  // Batch purge remaining archived memories without touching active ones
+  const batch = runPanelAction({
+    db: engine.db,
+    cfg: engine.cfg,
+    engine,
+    tokenizer: engine.tokenizer,
+    body: { action: 'purge-archived-memories', confirm: 'delete' },
+  });
+  assert.equal(batch.ok, true);
+  assert.equal(batch.purgedCount, 1);
+  assert.equal(batch.state.counts.memories_archived, 0);
+  assert.equal(batch.state.counts.memories_active, 1);
+  engine.db.close();
+});

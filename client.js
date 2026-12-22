@@ -816,11 +816,18 @@ window.__ModuleLoader__.load({
       const [expandedId, setExpandedId] = React.useState(null);
       const [pendingDelete, setPendingDelete] = React.useState(null);
       const [confirmText, setConfirmText] = React.useState('');
+      const [purgingArchived, setPurgingArchived] = React.useState(false);
+      const [purgeConfirmText, setPurgeConfirmText] = React.useState('');
       const rows = searchRows !== null ? searchRows : (state.memories || []);
+      const archivedCount = Number(state.counts?.memories_archived ?? 0);
       const dangerBtn = { ...BTN(), borderColor: T.errorBorder, color: T.error, background: T.errorBg };
       const clearDelete = () => {
         setPendingDelete(null);
         setConfirmText('');
+      };
+      const clearPurgeArchived = () => {
+        setPurgingArchived(false);
+        setPurgeConfirmText('');
       };
       const runSearch = (nextQ = query, nextKind = kindFilter, nextStatus = statusFilter) => {
         act({ action: 'search-memories', query: nextQ, kind: nextKind, status: nextStatus }).then((res) => {
@@ -887,6 +894,21 @@ window.__ModuleLoader__.load({
             h('option', { value: 'all' }, '全部状态'),
           ),
           h('button', { type: 'button', style: BTN(), disabled: busy, onClick: () => runSearch() }, '搜索'),
+          archivedCount > 0
+            ? h(
+                'button',
+                {
+                  type: 'button',
+                  style: dangerBtn,
+                  disabled: busy || purgingArchived,
+                  onClick: () => {
+                    setPurgingArchived(true);
+                    setPurgeConfirmText('');
+                  },
+                },
+                `清空已归档 (${archivedCount})`,
+              )
+            : null,
           searchRows !== null
             ? h(
                 'button',
@@ -905,6 +927,34 @@ window.__ModuleLoader__.load({
               )
             : null,
         ),
+        purgingArchived
+          ? h(
+              'div',
+              { style: { display: 'flex', alignItems: 'center', gap: 8, padding: 8, borderRadius: 8, border: `1px solid ${T.errorBorder}`, background: T.errorBg, flexWrap: 'wrap' } },
+              h('span', { style: { color: T.error, fontSize: 11, flex: 1 } }, `将永久删除全部 ${archivedCount} 条已归档记忆，不可回滚。输入 DELETE 确认：`),
+              h('input', {
+                type: 'text',
+                value: purgeConfirmText,
+                onChange: (event) => setPurgeConfirmText(event.target.value),
+                placeholder: 'DELETE',
+                style: { ...INPUT(), width: 92 },
+              }),
+              h('button', { type: 'button', style: BTN(), disabled: busy, onClick: clearPurgeArchived }, '取消'),
+              h(
+                'button',
+                {
+                  type: 'button',
+                  style: dangerBtn,
+                  disabled: busy || purgeConfirmText.trim().toUpperCase() !== 'DELETE',
+                  onClick: () =>
+                    refreshAfterMutation(
+                      act({ action: 'purge-archived-memories', confirm: purgeConfirmText.trim() }),
+                    ).then(clearPurgeArchived),
+                },
+                '确认清空',
+              ),
+            )
+          : null,
         rows.length === 0
           ? h('span', { style: MUTED() }, searchRows !== null ? '没有匹配的记忆。' : '还没有记忆。让 Agent 记录事实、决策或踩坑经验即可。')
           : rows.map((row) => {
@@ -1021,8 +1071,11 @@ window.__ModuleLoader__.load({
                         {
                           type: 'button',
                           style: dangerBtn,
-                          disabled: busy || confirmText !== 'DELETE',
-                          onClick: () => act({ action: 'delete-memory', id: row.id, confirm: confirmText }).then(clearDelete),
+                          disabled: busy || confirmText.trim().toUpperCase() !== 'DELETE',
+                          onClick: () =>
+                            refreshAfterMutation(
+                              act({ action: 'delete-memory', id: row.id, confirm: confirmText.trim() }),
+                            ).then(clearDelete),
                         },
                         '确认永久删除',
                       ),
@@ -1296,6 +1349,7 @@ window.__ModuleLoader__.load({
     }
 
     function HelpSection() {
+      const [open, setOpen] = React.useState(false);
       const commands = [
         ['/evolve', '打印编号队列'],
         ['/evolve 1', '批准 #1'],
@@ -1322,14 +1376,113 @@ window.__ModuleLoader__.load({
       return h(
         'div',
         { style: CARD() },
-        h(SectionHead, { n: 7, tail: h('span', { style: { color: T.muted, fontSize: 11 } }, '面板就是命令的图形版，想用键盘时：') }, '帮助'),
-        h('div', { style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(300px, 1fr))', gap: 6 } },
-          ...commands.map(([cmd, desc]) => h('div', { key: cmd, style: { fontSize: 12, color: T.textSoft } }, h('code', { style: CODE() }, cmd), h('span', { style: MUTED() }, ` — ${desc}`))),
+        h(
+          'div',
+          { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 } },
+          h('span', { style: { color: T.textSoft, fontSize: 13, fontWeight: 600 } }, '命令与工具速查'),
+          h('button', { type: 'button', style: BTN(), onClick: () => setOpen(!open) }, open ? '收起' : '展开'),
         ),
-        h('div', { style: { color: T.muted, fontSize: 12, marginTop: 4 } }, 'Agent 侧工具（面板里的操作走的是同一套 Host 逻辑）：'),
-        h('div', { style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(300px, 1fr))', gap: 6 } },
-          ...tools.map(([tool, desc]) => h('div', { key: tool, style: { fontSize: 12, color: T.textSoft } }, h('code', { style: CODE() }, tool), h('span', { style: MUTED() }, ` — ${desc}`))),
-        ),
+        open
+          ? h(
+              'div',
+              { style: { display: 'flex', flexDirection: 'column', gap: 8 } },
+              h('div', { style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: 6 } },
+                ...commands.map(([cmd, desc]) => h('div', { key: cmd, style: { fontSize: 12, color: T.textSoft } }, h('code', { style: CODE() }, cmd), h('span', { style: MUTED() }, ` — ${desc}`))),
+              ),
+              h('div', { style: { color: T.muted, fontSize: 12 } }, 'Agent 侧工具：'),
+              h('div', { style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: 6 } },
+                ...tools.map(([tool, desc]) => h('div', { key: tool, style: { fontSize: 12, color: T.textSoft } }, h('code', { style: CODE() }, tool), h('span', { style: MUTED() }, ` — ${desc}`))),
+              ),
+            )
+          : null,
+      );
+    }
+
+    function AutonomyBar({ state, save, busy }) {
+      const cfg = state.config || {};
+      const mode = cfg['approval.mode'];
+      const lowAuto = Boolean(cfg['approval.lowRiskAuto']);
+      const medConfirm = cfg['approval.mediumRequiresConfirm'] !== false;
+      const activePreset =
+        mode === 'none' || (lowAuto && !medConfirm)
+          ? 'autopilot'
+          : mode === 'all' || !lowAuto
+            ? 'strict'
+            : 'balanced';
+      const presets = [
+        {
+          id: 'autopilot',
+          label: '全自动进化',
+          title: '低/中危自动静默落库与优胜劣汰，仅物理删除与固定项需确认',
+          patch: { 'approval.mode': 'none', 'approval.lowRiskAuto': true, 'approval.mediumRequiresConfirm': false },
+        },
+        {
+          id: 'balanced',
+          label: '平衡',
+          title: '记忆与偏好自动落库，技能新建/合并需确认',
+          patch: { 'approval.mode': 'tiered', 'approval.lowRiskAuto': true, 'approval.mediumRequiresConfirm': true },
+        },
+        {
+          id: 'strict',
+          label: '严格审批',
+          title: '所有变更均需人工确认',
+          patch: { 'approval.mode': 'all', 'approval.lowRiskAuto': false, 'approval.mediumRequiresConfirm': true },
+        },
+      ];
+      return h(
+        'div',
+        { style: { display: 'inline-flex', alignItems: 'center', gap: 4, background: T.bg0, padding: 3, borderRadius: 9, border: `1px solid ${T.borderSoft}` } },
+        ...presets.map((preset) => {
+          const active = activePreset === preset.id;
+          return h(
+            'button',
+            {
+              key: preset.id,
+              type: 'button',
+              title: preset.title,
+              disabled: busy || active,
+              onClick: () => save(preset.patch),
+              style: {
+                font: 'inherit',
+                fontSize: 11,
+                fontWeight: active ? 700 : 500,
+                padding: '2px 9px',
+                borderRadius: 6,
+                border: active ? `1px solid ${T.okBorder}` : '1px solid transparent',
+                background: active ? T.okBg : 'transparent',
+                color: active ? T.ok : T.secondary,
+                cursor: active ? 'default' : 'pointer',
+                whiteSpace: 'nowrap',
+              },
+            },
+            preset.label,
+          );
+        }),
+      );
+    }
+
+    function KnowledgeTab({ state, act, busy }) {
+      const [sub, setSub] = React.useState('memories');
+      const memCount = Number(state.counts?.memories_active ?? (state.memories || []).length);
+      const skillCount = Number(state.counts?.skills_active ?? (state.skills || []).length);
+      const pill = (id, label) =>
+        h(
+          'button',
+          {
+            key: id,
+            type: 'button',
+            onClick: () => setSub(id),
+            style: sub === id ? BTN_PRIMARY() : BTN(),
+          },
+          label,
+        );
+      return h(
+        'div',
+        { style: { display: 'flex', flexDirection: 'column', gap: 10 } },
+        h('div', { style: ROW }, pill('memories', `记忆（${memCount}）`), pill('skills', `技能（${skillCount}）`)),
+        sub === 'memories'
+          ? h(MemoriesSection, { state, act, busy })
+          : h(SkillsSection, { state, act, busy }),
       );
     }
 
@@ -1339,6 +1492,7 @@ window.__ModuleLoader__.load({
     function EvolveSettings() {
       const panel = usePanel();
       useHostTheme();
+      const [tab, setTab] = React.useState('evolve');
       const state = panel.state;
 
       if (panel.offline || (!state && !panel.error)) {
@@ -1353,6 +1507,14 @@ window.__ModuleLoader__.load({
         return h('div', { style: PANEL() }, h('span', { style: MUTED() }, panel.error || '加载中…'));
       }
 
+      const pendingCount = Number(state.counts?.pending ?? (state.proposals || []).length);
+      const knowledgeCount = Number(state.counts?.memories_active ?? 0) + Number(state.counts?.skills_active ?? 0);
+      const tabs = [
+        { id: 'evolve', label: pendingCount > 0 ? `自进化 · ${pendingCount} 待确认` : '自进化' },
+        { id: 'knowledge', label: `知识库 (${knowledgeCount})` },
+        { id: 'advanced', label: '高级' },
+      ];
+
       return h(
         'div',
         { style: PANEL() },
@@ -1363,26 +1525,68 @@ window.__ModuleLoader__.load({
               display: 'flex',
               alignItems: 'center',
               gap: 10,
+              flexWrap: 'wrap',
               background: T.bg2,
               border: `1px solid ${T.border}`,
               borderRadius: 12,
               padding: '10px 14px',
             },
           },
-          h('span', { style: { width: 4, height: 22, borderRadius: 2, background: GRAD_HEAD() } }),
-          h('h2', { style: { margin: 0, fontSize: 17, fontWeight: 700, color: T.text } }, 'Evolve · 记忆与技能'),
+          h('span', { style: { width: 4, height: 20, borderRadius: 2, background: GRAD_HEAD() } }),
+          h('h2', { style: { margin: 0, fontSize: 16, fontWeight: 700, color: T.text } }, 'Evolve'),
+          h(AutonomyBar, { state, save: panel.save, busy: panel.busy }),
           h('span', { style: { flex: 1 } }),
           panel.notice ? h('span', { style: { color: T.ok, fontSize: 12 } }, panel.notice) : null,
           panel.error ? h('span', { style: { color: T.error, fontSize: 12 } }, panel.error) : null,
           h('button', { type: 'button', style: BTN(), disabled: panel.busy, onClick: () => panel.load() }, panel.busy ? '处理中…' : '刷新'),
         ),
-        h(Overview, { state, act: panel.act }),
-        h(QueueSection, { state, act: panel.act, busy: panel.busy }),
-        h(SkillsSection, { state, act: panel.act, busy: panel.busy }),
-        h(MemoriesSection, { state, act: panel.act, busy: panel.busy }),
-        h(SyncAndAuditSection, { state, act: panel.act, busy: panel.busy }),
-        h(SettingsSection, { state, save: panel.save, busy: panel.busy, act: panel.act }),
-        h(HelpSection, null),
+        h(
+          'div',
+          { style: { display: 'flex', gap: 6, flexWrap: 'wrap', borderBottom: `1px solid ${T.borderSoft}`, paddingBottom: 8 } },
+          ...tabs.map((item) => {
+            const active = tab === item.id;
+            return h(
+              'button',
+              {
+                key: item.id,
+                type: 'button',
+                onClick: () => setTab(item.id),
+                style: {
+                  font: 'inherit',
+                  fontSize: 12,
+                  fontWeight: active ? 700 : 500,
+                  padding: '5px 14px',
+                  borderRadius: 8,
+                  border: `1px solid ${active ? T.primary : T.borderSoft}`,
+                  background: active ? T.primaryBg : T.bg1,
+                  color: active ? T.primary : T.secondary,
+                  cursor: 'pointer',
+                },
+              },
+              item.label,
+            );
+          }),
+        ),
+        tab === 'evolve'
+          ? h(
+              'div',
+              { style: { display: 'flex', flexDirection: 'column', gap: 12 } },
+              pendingCount > 0 ? h(QueueSection, { state, act: panel.act, busy: panel.busy }) : null,
+              h(Overview, { state, act: panel.act }),
+            )
+          : null,
+        tab === 'knowledge'
+          ? h(KnowledgeTab, { state, act: panel.act, busy: panel.busy })
+          : null,
+        tab === 'advanced'
+          ? h(
+              'div',
+              { style: { display: 'flex', flexDirection: 'column', gap: 12 } },
+              h(SettingsSection, { state, save: panel.save, busy: panel.busy, act: panel.act }),
+              h(SyncAndAuditSection, { state, act: panel.act, busy: panel.busy }),
+              h(HelpSection, null),
+            )
+          : null,
       );
     }
 

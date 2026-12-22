@@ -198,7 +198,11 @@ test('client: host mode hides the API fields and disables the aux test button', 
       let hookIdx = 0;
       React.useState = (initial) => {
         const idx = hookIdx++;
-        if ((fnName === 'usePanel' || fnName === 'EvolveSettings') && idx === 0) return [snapshot, () => {}];
+        if (fnName === 'usePanel' && idx === 0) return [snapshot, () => {}];
+        if (fnName === 'EvolveSettings') {
+          if (idx === 0) return [snapshot, () => {}];
+          if (idx === 6) return ['advanced', () => {}];
+        }
         return [initial, () => {}];
       };
       return renderNode(node.type({ ...node.props, children: node.children }));
@@ -481,41 +485,55 @@ test('client: full panel renders audit log, expanded skill, expanded memory and 
   };
 
   // Recursive render helper that invokes function components and overrides specific useState hooks
-  // to force expanded states (expanded skill, expanded memory, expanded audit log).
-  function renderNode(node) {
-    if (!node || typeof node !== 'object') return node;
-    if (Array.isArray(node)) return node.map(renderNode);
-    if (typeof node.type === 'function') {
-      const fnName = node.type.name;
-      let hookIdx = 0;
-      React.useState = (initial) => {
-        const idx = hookIdx++;
-        if (fnName === 'usePanel' || fnName === 'EvolveSettings') {
-          if (idx === 0) return [snapshot, () => {}];
-        } else if (fnName === 'SkillsSection') {
-          if (idx === 0) return ['demo-skill', () => {}];
-          if (idx === 1) return [{ name: 'demo-skill', version: 2, viewedVersion: 1, content: '# Demo v1' }, () => {}];
-          if (idx === 2) return ['1', () => {}];
-        } else if (fnName === 'MemoriesSection') {
-          if (idx === 4) return ['mem_1', () => {}];
-        } else if (fnName === 'SyncAndAuditSection') {
-          if (idx === 0) return [true, () => {}];
-        }
-        return [initial, () => {}];
-      };
-      return renderNode(node.type(node.props));
+  // to cover all 3 tabs (evolve, knowledge/memories, knowledge/skills, advanced/audit).
+  function renderTab(activeTab, knowledgeSub = 'memories') {
+    function renderNode(node) {
+      if (!node || typeof node !== 'object') return node;
+      if (Array.isArray(node)) return node.map(renderNode);
+      if (typeof node.type === 'function') {
+        const fnName = node.type.name;
+        let hookIdx = 0;
+        React.useState = (initial) => {
+          const idx = hookIdx++;
+          if (fnName === 'usePanel') {
+            if (idx === 0) return [snapshot, () => {}];
+          } else if (fnName === 'EvolveSettings') {
+            if (idx === 0) return [snapshot, () => {}];
+            if (idx === 6) return [activeTab, () => {}];
+          } else if (fnName === 'KnowledgeTab') {
+            if (idx === 0) return [knowledgeSub, () => {}];
+          } else if (fnName === 'SkillsSection') {
+            if (idx === 0) return ['demo-skill', () => {}];
+            if (idx === 1) return [{ name: 'demo-skill', version: 2, viewedVersion: 1, content: '# Demo v1' }, () => {}];
+            if (idx === 2) return ['1', () => {}];
+          } else if (fnName === 'MemoriesSection') {
+            if (idx === 4) return ['mem_1', () => {}];
+          } else if (fnName === 'SyncAndAuditSection') {
+            if (idx === 0) return [true, () => {}];
+          }
+          return [initial, () => {}];
+        };
+        return renderNode(node.type({ ...node.props, children: node.children }));
+      }
+      return { ...node, children: (node.children || []).map(renderNode) };
     }
-    return { ...node, children: (node.children || []).map(renderNode) };
+    return JSON.stringify(renderNode({ type: Panel, props: {}, children: [] }));
   }
 
   React.useEffect = () => {};
   try {
-    const rendered = renderNode({ type: Panel, props: {}, children: [] });
-    const text = JSON.stringify(rendered);
-    assert.match(text, /memory\.pinned/);
-    assert.match(text, /# Demo v1/);
-    assert.match(text, /8188 被占用/);
-    assert.match(text, /保留本地/);
+    const evolveText = renderTab('evolve');
+    assert.match(evolveText, /全自动进化/);
+
+    const memoriesText = renderTab('knowledge', 'memories');
+    assert.match(memoriesText, /8188 被占用/);
+
+    const skillsText = renderTab('knowledge', 'skills');
+    assert.match(skillsText, /# Demo v1/);
+
+    const advancedText = renderTab('advanced');
+    assert.match(advancedText, /memory\.pinned/);
+    assert.match(advancedText, /保留本地/);
   } finally {
     React.useState = originalUseState;
     React.useEffect = originalUseEffect;

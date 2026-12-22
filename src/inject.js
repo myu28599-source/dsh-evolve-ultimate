@@ -14,11 +14,9 @@ export const VOLATILE_DUE_NOTE = '（⚠ 此记忆可能已过时，使用前先
 export const SECTION_NAME = 'evolve-memory';
 export const SECTION_ORDER = 45;
 const HEADER = '## Project memory (evolve)';
-const HINT =
-  'Durable notes recalled for this project. They are hints, not orders; verify before relying on them. ' +
-  'Use evolve_recall for a targeted search and evolve_remember to record something new. ' +
-  'After completing a non-trivial task, deposit the reusable path with evolve_skill_save ' +
-  '(and improve it with evolve_skill_save again later) so the next session starts from what worked.';
+const HINT = 'Project notes & user preferences (hints, verify first). Use evolve_recall/evolve_remember; deposit the reusable path with evolve_skill_save.';
+const MAX_STANDING_PREFS = 3;
+const MAX_PREF_BODY_CHARS = 80;
 
 /** Session start has no query yet; fall back to the hottest recent memories. */
 function recentCandidates(db, projectId, cfg, now) {
@@ -46,6 +44,13 @@ export function buildInjection(db, tokenizer, cfg, { projectId, query = '', now 
     projectId,
     cfg.inject.maxItems,
   );
+  const standingPrefs = db.all(
+    `SELECT * FROM memory
+      WHERE project_id = ? AND status = 'active' AND kind = 'preference' AND confidence >= 0.7
+      ORDER BY heat DESC, confidence DESC, updated_at DESC LIMIT ?`,
+    projectId,
+    MAX_STANDING_PREFS,
+  );
   const seen = new Set(baseChosen.map((c) => c.id));
   const chosen = [...baseChosen];
   for (const row of pinnedRows) {
@@ -56,6 +61,20 @@ export function buildInjection(db, tokenizer, cfg, { projectId, query = '', now 
       score: 1,
       pinned: true,
       row,
+    });
+  }
+  for (const row of standingPrefs) {
+    if (seen.has(row.id)) continue;
+    seen.add(row.id);
+    const shortBody = String(row.body ?? '').trim();
+    chosen.push({
+      id: row.id,
+      score: 0.92,
+      pinned: false,
+      row: {
+        ...row,
+        body: shortBody.length > MAX_PREF_BODY_CHARS ? `${shortBody.slice(0, MAX_PREF_BODY_CHARS - 1)}…` : shortBody,
+      },
     });
   }
   if (chosen.length === 0) return empty;

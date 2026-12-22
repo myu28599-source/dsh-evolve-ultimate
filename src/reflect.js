@@ -22,6 +22,35 @@ import { fingerprint } from './text.js';
 import { newId } from './ids.js';
 import { markTracesDistilled, mineRecoveryPitfalls, mineTrajectoryPatterns } from './trajectory.js';
 
+const PREF_STRONG_RE =
+  /(?:^|[，。；,;\s])(?:以后|今后|记住|请记住|默认用|默认使用|始终用|始终使用|每次都|统一用|不要用.+?(?:改用|要用|用)|别用.+?(?:改用|要用|用)|always\s+use|never\s+use|from\s+now\s+on|remember\s+to\s+(?:use|always|never)|prefer\s+\S+\s+over\s+\S+)/i;
+const PREF_SOFT_RE =
+  /(?:^|[，。；,;\s])(?:请用中文|用中文回复|用英文回复|少说废话|先给方案|先确认再改|回复简短|回答简洁|reply\s+in\s+(?:chinese|english)|keep\s+answers?\s+(?:concise|brief|short))/i;
+const SECRET_LIKE_RE = /(?:sk-[A-Za-z0-9]{16,}|ghp_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16}|-----BEGIN\s+[A-Z ]+KEY-----)/;
+
+/**
+ * Extract an explicit, durable user preference or correction from a human prompt.
+ * Returns null for questions, noisy snippets, or secret-bearing text.
+ */
+export function extractUserPreference(text) {
+  const raw = String(text ?? '').replace(/\s+/g, ' ').trim();
+  if (raw.length < 6 || raw.length > 240) return null;
+  if (/[?？]$/.test(raw)) return null;
+  if (SECRET_LIKE_RE.test(raw)) return null;
+  const isStrong = PREF_STRONG_RE.test(raw);
+  const isSoft = !isStrong && PREF_SOFT_RE.test(raw);
+  if (!isStrong && !isSoft) return null;
+  const clean = raw.replace(/^(?:以后|今后|请记住|记住|from\s+now\s+on[,:\s]*|remember\s+to\s+)/i, '').trim() || raw;
+  const title = `用户偏好：${clean.slice(0, 40)}${clean.length > 40 ? '…' : ''}`;
+  return {
+    title,
+    body: raw.slice(0, 200),
+    tags: 'preference user-habit auto-evolved',
+    confidence: isStrong ? 0.8 : 0.72,
+    strong: isStrong,
+  };
+}
+
 /** Record one closed turn for a session (drives backlog detection). */
 export function noteTurn(db, { sessionId, projectId, turns = 1, now = Date.now() }) {
   if (!sessionId) return null;
@@ -161,6 +190,7 @@ export function reflectSession({ db, cfg, tokenizer, now = Date.now() }, { sessi
   const deps = { tokenizer, invalidate };
 
   const errors = hotSignals(db, { projectId, kind: 'error', minCount: 3, limit: 10 });
+  const preferences = projectId ? hotSignals(db, { projectId, kind: 'preference', minCount: 1, limit: 8 }) : [];
   const demands = hotSignals(db, {
     projectId: projectId ?? undefined,
     kind: 'demand',
@@ -169,6 +199,35 @@ export function reflectSession({ db, cfg, tokenizer, now = Date.now() }, { sessi
   });
 
   const proposals = [];
+  for (const signal of preferences) {
+    const sample = String(signal.sample ?? signal.norm_key);
+    const parsed = extractUserPreference(sample);
+    const title = parsed?.title || `用户偏好：${sample.slice(0, 40)}`;
+    if (hasOpenProposal(db, 'memory_write', title)) continue;
+    const created = createProposal(
+      db,
+      cfg,
+      {
+        kind: 'memory_write',
+        projectId,
+        origin: 'reflect',
+        sessionId,
+        confidence: Math.min(0.95, (parsed?.confidence ?? 0.75) + Math.min(0.15, (Number(signal.count) - 1) * 0.05)),
+        evidence: [{ quote: sample, count: Number(signal.count) }],
+        payload: {
+          kind: 'preference',
+          title,
+          body: parsed?.body || sample.slice(0, 200),
+          tags: parsed?.tags || 'preference user-habit auto-evolved',
+        },
+      },
+      deps,
+    );
+    if (created.ok) {
+      proposals.push(created.proposal.id);
+      if (signal.id) consumeSignal(db, signal.id, created.proposal.id);
+    }
+  }
   for (const signal of errors) {
     const sample = String(signal.sample ?? signal.norm_key);
     if (!projectId) break;
@@ -338,6 +397,7 @@ export function reflectSession({ db, cfg, tokenizer, now = Date.now() }, { sessi
     proposals,
     signals: {
       errors: errors.length,
+      preferences: preferences.length,
       demands: demands.length,
       recoveries: recoveryPitfalls.length,
       trajectories: distilledPatternSigs.size,

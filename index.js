@@ -21,10 +21,10 @@ import { draftSkillWithAux, readCandidates, summarizePitfallWithAux } from './sr
 import { createOpenAIStream, resolveAuxApiKey } from './src/aux-openai.js';
 import { compressText } from './src/ledger.js';
 import { enqueue, runSchedulerCycle, schedulerStatus, setPaused, isPaused } from './src/scheduler.js';
-import { createHandlers, noteTurn, reflectSession, reflectSessionWithAux } from './src/reflect.js';
+import { createHandlers, extractUserPreference, noteTurn, reflectSession, reflectSessionWithAux } from './src/reflect.js';
 import { createTrajectoryTracker, replaySessionEvents, trajectoryStats } from './src/trajectory.js';
 import { createEvolveCommand } from './src/command.js';
-import { audit } from './src/proposal.js';
+import { audit, createProposal } from './src/proposal.js';
 import { installPanelRoutes } from './src/panel.js';
 import { pluginVersion } from './src/version.js';
 
@@ -362,6 +362,7 @@ export function createEngine(rawConfig = {}, options = {}) {
     state.queries.set(sessionId, value.slice(0, 2000));
     const project = state.projects.get(sessionId);
     if (project && value.length >= 8) {
+      const now = clock();
       bumpSignal(db, cfg, {
         projectId: project.projectId,
         sessionId,
@@ -369,8 +370,48 @@ export function createEngine(rawConfig = {}, options = {}) {
         key: fingerprint(value),
         sample: value,
         tokenizer,
-        at: clock(),
+        at: now,
       });
+      const pref = extractUserPreference(value);
+      if (pref) {
+        if (pref.strong && cfg.approval.lowRiskAuto && cfg.approval.mode !== 'all') {
+          try {
+            const created = createProposal(
+              db,
+              cfg,
+              {
+                kind: 'memory_write',
+                projectId: project.projectId,
+                origin: 'auto_preference',
+                sessionId,
+                confidence: pref.confidence,
+                evidence: [{ quote: pref.body }],
+                payload: {
+                  kind: 'preference',
+                  title: pref.title,
+                  body: pref.body,
+                  tags: pref.tags,
+                },
+                now,
+              },
+              { tokenizer, invalidate: () => bumpWrite() },
+            );
+            if (created.ok) bumpWrite();
+          } catch {
+            /* duplicate or near-duplicate preference already stored */
+          }
+        } else {
+          bumpSignal(db, cfg, {
+            projectId: project.projectId,
+            sessionId,
+            kind: 'preference',
+            key: `pref::${fingerprint(pref.body).slice(0, 16)}`,
+            sample: pref.body,
+            tokenizer,
+            at: now,
+          });
+        }
+      }
     }
   }
 

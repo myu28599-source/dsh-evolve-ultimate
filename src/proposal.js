@@ -435,10 +435,11 @@ export function applyProposal(db, cfg, id, deps = {}) {
           at: now,
           note: payload.note ?? null,
         };
+        const nextStatus = skill.pinned && payload.status === 'archived' ? 'stale' : (payload.status ?? 'stale');
         db.run(
           'UPDATE skill SET meta_json = ?, status = ?, updated_at = ? WHERE id = ?',
           JSON.stringify(meta),
-          payload.status ?? 'stale',
+          nextStatus,
           now,
           skill.id,
         );

@@ -810,3 +810,39 @@ test('plugin: DSH native user/message source filtering, sessionProjections and f
     await app.close();
   }
 });
+
+test('plugin: explicit user preference auto-saves in lowRiskAuto mode and stays within injection budget', async () => {
+  const app = boot({ config: { approval: { lowRiskAuto: true }, inject: { budgetChars: 600, hardCapChars: 900 } } });
+  try {
+    await app.sessionStart('s1');
+    // Question should NOT become a preference
+    await app.ctx.emit(
+      'session/event',
+      { id: 's1' },
+      { type: 'user/message', ts: 10, data: { source: { kind: 'user' }, content: [{ type: 'text', text: '以后用 pnpm 还是 yarn 更好？' }] } },
+    );
+    assert.equal(app.engine.db.get("SELECT COUNT(*) AS n FROM memory WHERE kind = 'preference'").n, 0);
+
+    // Explicit strong preference auto-saves immediately in lowRiskAuto mode
+    await app.ctx.emit(
+      'session/event',
+      { id: 's1' },
+      { type: 'user/message', ts: 20, data: { source: { kind: 'user' }, content: [{ type: 'text', text: '以后不要用 yarn，统一改用 pnpm 运行脚本。' }] } },
+    );
+    const prefCount = app.engine.db.get("SELECT COUNT(*) AS n FROM memory WHERE kind = 'preference'").n;
+    assert.equal(prefCount, 1);
+
+    // Even on an unrelated topic in a new session, the standing preference is injected within budget
+    await app.sessionStart('s2');
+    await app.ctx.emit(
+      'session/event',
+      { id: 's2' },
+      { type: 'user/message', ts: 30, data: { source: { kind: 'user' }, content: [{ type: 'text', text: '帮我看看数据库迁移文件' }] } },
+    );
+    const injected = app.sections.get('evolve-memory').text();
+    assert.match(injected, /pnpm/);
+    assert.ok(injected.length <= 1200, `injected length ${injected.length} should stay lean`);
+  } finally {
+    await app.close();
+  }
+});
