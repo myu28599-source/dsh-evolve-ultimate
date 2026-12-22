@@ -8,12 +8,12 @@
 
 ### 让 Agent 记住走过的路，也长出自己的技能
 
-![DSH](https://img.shields.io/badge/DSH-0.2.2--rc.5%20verified-4E9BF1) ![Tests](https://img.shields.io/badge/tests-239%20suite-brightgreen) ![Node](https://img.shields.io/badge/node-%3E%3D24.9-brightgreen) ![License](https://img.shields.io/badge/license-MIT-yellow.svg) ![Telemetry](https://img.shields.io/badge/telemetry-none-blue)
+![DSH](https://img.shields.io/badge/DSH-0.2.2--rc.5%20verified-4E9BF1) ![Tests](https://img.shields.io/badge/tests-246%20suite-brightgreen) ![Node](https://img.shields.io/badge/node-%3E%3D24.9-brightgreen) ![License](https://img.shields.io/badge/license-MIT-yellow.svg) ![Telemetry](https://img.shields.io/badge/telemetry-none-blue)
 
-**长期记忆 · 技能自沉淀 · 轨迹统计 · 分级审批 · 全程审计 · 随时回滚（v2.1.0）**
+**长期记忆 · 技能自沉淀 · 轨迹统计 · 分级审批 · 全程审计 · 随时回滚（v2.2.0）**
 
-> **当前版本 `2.1.0`** · 兼容 `>= 0.2.1-rc.2 < 0.3.0`。核心功能已在 **DSH `0.2.2-rc.5`** 真机验证（2026-11-27，v2.0.0）；v2.1.0 的主题/dock 界面改动由 239 项测试覆盖，真机观感待确认。
-> **239 项测试（unit 203 / integration 29 / scenario 7）**：全套通过（未安装可选 `@node-rs/jieba` 时跳过 1 项 jieba 专项测试）。
+> **当前版本 `2.2.0`** · 兼容 `>= 0.2.1-rc.2 < 0.3.0`。包含 v2.1.0（宿主主题、精读模型三档、手机端适配、悬浮球）及 v2.2.0（极简 3-Tab UI、自治档位一键切换、归档记忆单删/批量清空、偏好自动沉淀与精简注入、热重载 404 修复、原生技能折叠区、纯问句偏好误判修复）。
+> **246 项测试**：245 通过 / 0 失败 / 1 跳过（未安装可选 `@node-rs/jieba` 时跳过 1 项 jieba 专项测试）。
 
 📖 **[完整设计说明](docs/ARCHITECTURE.md)** —— 数据模型 / 事件钩子 / 配置全表 / 失败降级 / 实现状态。
 🧪 **[实效实测](docs/EFFICACY.md)** —— 不用测试桩直驱真实引擎：改述查询 12/12 top1、注入预算、自动沉淀/回滚全链路、生产库证据（脱敏）。
