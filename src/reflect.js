@@ -26,16 +26,21 @@ const PREF_STRONG_RE =
   /(?:^|[，。；,;\s])(?:以后|今后|记住|请记住|默认用|默认使用|始终用|始终使用|每次都|统一用|不要用.+?(?:改用|要用|用)|别用.+?(?:改用|要用|用)|always\s+use|never\s+use|from\s+now\s+on|remember\s+to\s+(?:use|always|never)|prefer\s+\S+\s+over\s+\S+)/i;
 const PREF_SOFT_RE =
   /(?:^|[，。；,;\s])(?:请用中文|用中文回复|用英文回复|少说废话|先给方案|先确认再改|回复简短|回答简洁|reply\s+in\s+(?:chinese|english)|keep\s+answers?\s+(?:concise|brief|short))/i;
+const QUESTION_LIKE_RE =
+  /(?:[?？]$|(?:吗|呢|么)[。！!\s]*$|还是|更好|好不好|行不行|是不是|能不能|要不要|有没有|可不可以|值不值得|是否|哪个|哪款|哪种|哪些|什么|怎么|如何|为什么|为啥|\b(?:which|should\s+i|is\s+it\s+better|would\s+you\s+recommend|do\s+you\s+think)\b)/i;
+const NON_PREF_TASK_RE =
+  /(?:evolve_remember|evolve_skill_save|evolve_forget|evolve_propose|临时测试|测试记忆|一条测试|临时.{0,6}记忆|测试完即删|验收测试)/i;
 const SECRET_LIKE_RE = /(?:sk-[A-Za-z0-9]{16,}|ghp_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16}|-----BEGIN\s+[A-Z ]+KEY-----)/;
 
 /**
  * Extract an explicit, durable user preference or correction from a human prompt.
- * Returns null for questions, noisy snippets, or secret-bearing text.
+ * Returns null for questions, noisy snippets, one-off tool/test commands, or secret-bearing text.
  */
 export function extractUserPreference(text) {
   const raw = String(text ?? '').replace(/\s+/g, ' ').trim();
   if (raw.length < 6 || raw.length > 240) return null;
-  if (/[?？]$/.test(raw)) return null;
+  if (QUESTION_LIKE_RE.test(raw)) return null;
+  if (NON_PREF_TASK_RE.test(raw)) return null;
   if (SECRET_LIKE_RE.test(raw)) return null;
   const isStrong = PREF_STRONG_RE.test(raw);
   const isSoft = !isStrong && PREF_SOFT_RE.test(raw);

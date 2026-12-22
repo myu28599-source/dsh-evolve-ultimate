@@ -530,6 +530,8 @@ test('client: full panel renders audit log, expanded skill, expanded memory and 
 
     const skillsText = renderTab('knowledge', 'skills');
     assert.match(skillsText, /# Demo v1/);
+    assert.match(skillsText, /aria-expanded":false/);
+    assert.match(skillsText, /展开（0）/);
 
     const advancedText = renderTab('advanced');
     assert.match(advancedText, /memory\.pinned/);

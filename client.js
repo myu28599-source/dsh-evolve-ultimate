@@ -636,6 +636,7 @@ window.__ModuleLoader__.load({
       const [expandedSkill, setExpandedSkill] = React.useState(null);
       const [skillDetail, setSkillDetail] = React.useState(null);
       const [targetVersion, setTargetVersion] = React.useState('');
+      const [showNative, setShowNative] = React.useState(false);
 
       const inspectSkill = (name, version) => {
         if (expandedSkill === name && version == null) {
@@ -776,41 +777,57 @@ window.__ModuleLoader__.load({
         h('div', { style: { height: 1, background: T.borderSoft, margin: '12px 0' } }),
         h(
           'div',
-          { style: { display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 8, marginBottom: 8 } },
-          h('span', { style: { color: T.textSoft, fontSize: 13, fontWeight: 700 } }, `DSH 原生技能（${nativeRows.length}）`),
-          h('span', { style: { color: T.muted, fontSize: 11 } }, '只读发现 · 不联网、不改 DSH 技能目录'),
+          { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: showNative ? 8 : 0 } },
+          h(
+            'div',
+            { style: { display: 'flex', alignItems: 'baseline', gap: 8, flexWrap: 'wrap' } },
+            h('span', { style: { color: T.textSoft, fontSize: 13, fontWeight: 700 } }, `DSH 原生技能（${nativeRows.length}）`),
+            h('span', { style: { color: T.muted, fontSize: 11 } }, '只读发现 · 不联网、不改 DSH 技能目录'),
+          ),
+          h(
+            'button',
+            {
+              type: 'button',
+              style: BTN(),
+              'aria-expanded': showNative,
+              onClick: () => setShowNative((prev) => !prev),
+            },
+            showNative ? '收起' : `展开（${nativeRows.length}）`,
+          ),
         ),
-        nativeRows.length === 0
-          ? h('span', { style: MUTED() }, '没有发现 DSH 已装技能，或在设置里关闭了技能发现。')
-          : nativeRows.map((row) =>
-              h(
-                'div',
-                { key: `native:${row.name}`, style: TABLE_ROW() },
+        !showNative
+          ? null
+          : nativeRows.length === 0
+            ? h('span', { style: MUTED() }, '没有发现 DSH 已装技能，或在设置里关闭了技能发现。')
+            : nativeRows.map((row) =>
                 h(
                   'div',
-                  { style: { minWidth: 0, display: 'flex', flexDirection: 'column', gap: 1 } },
+                  { key: `native:${row.name}`, style: TABLE_ROW() },
                   h(
                     'div',
-                    { style: ROW },
-                    h('span', { style: { color: T.text, fontSize: 12, fontWeight: 600 } }, row.name),
-                    row.version ? h(Badge, null, `v${row.version}`) : null,
-                    h(Badge, { color: T.accent }, row.origin === 'dsh-home' ? 'DSH 用户技能' : row.origin === 'profile' ? 'Profile 技能' : '自定义目录'),
+                    { style: { minWidth: 0, display: 'flex', flexDirection: 'column', gap: 1 } },
+                    h(
+                      'div',
+                      { style: ROW },
+                      h('span', { style: { color: T.text, fontSize: 12, fontWeight: 600 } }, row.name),
+                      row.version ? h(Badge, null, `v${row.version}`) : null,
+                      h(Badge, { color: T.accent }, row.origin === 'dsh-home' ? 'DSH 用户技能' : row.origin === 'profile' ? 'Profile 技能' : '自定义目录'),
+                    ),
+                    row.description ? h('span', { style: { color: T.muted, fontSize: 11, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, row.description) : null,
+                    h('span', { style: { color: T.muted, fontSize: 11 } }, `修改于 ${fmtTime(row.modifiedAt)} · ${row.sourcePath}`),
                   ),
-                  row.description ? h('span', { style: { color: T.muted, fontSize: 11, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, row.description) : null,
-                  h('span', { style: { color: T.muted, fontSize: 11 } }, `修改于 ${fmtTime(row.modifiedAt)} · ${row.sourcePath}`),
-                ),
-                h(
-                  'button',
-                  {
-                    type: 'button',
-                    style: { ...BTN(), borderColor: T.accent, color: T.accentSoft },
-                    disabled: busy,
-                    onClick: () => act({ action: 'import-native-skill', name: row.name }),
-                  },
-                  '导入/更新版本',
+                  h(
+                    'button',
+                    {
+                      type: 'button',
+                      style: { ...BTN(), borderColor: T.accent, color: T.accentSoft },
+                      disabled: busy,
+                      onClick: () => act({ action: 'import-native-skill', name: row.name }),
+                    },
+                    '导入/更新版本',
+                  ),
                 ),
               ),
-            ),
       );
     }
 
@@ -1543,10 +1560,27 @@ window.__ModuleLoader__.load({
           h('h2', { style: { margin: 0, fontSize: 16, fontWeight: 700, color: T.text } }, 'Evolve'),
           h(AutonomyBar, { state, save: panel.save, busy: panel.busy }),
           h('span', { style: { flex: 1 } }),
-          panel.notice ? h('span', { style: { color: T.ok, fontSize: 12 } }, panel.notice) : null,
-          panel.error ? h('span', { style: { color: T.error, fontSize: 12 } }, panel.error) : null,
-          h('button', { type: 'button', style: BTN(), disabled: panel.busy, onClick: () => panel.load() }, panel.busy ? '处理中…' : '刷新'),
+          h('button', { type: 'button', style: { ...BTN(), flexShrink: 0 }, disabled: panel.busy, onClick: () => panel.load() }, panel.busy ? '处理中…' : '刷新'),
         ),
+        panel.notice || panel.error
+          ? h(
+              'div',
+              {
+                style: {
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 10,
+                  flexWrap: 'wrap',
+                  padding: '6px 12px',
+                  borderRadius: 8,
+                  background: panel.error ? T.errorBg : T.okBg,
+                  border: `1px solid ${panel.error ? T.errorBorder : T.okBorder}`,
+                },
+              },
+              panel.notice ? h('span', { style: { color: T.ok, fontSize: 12 } }, panel.notice) : null,
+              panel.error ? h('span', { style: { color: T.error, fontSize: 12 } }, panel.error) : null,
+            )
+          : null,
         h(
           'div',
           { style: { display: 'flex', gap: 6, flexWrap: 'wrap', borderBottom: `1px solid ${T.borderSoft}`, paddingBottom: 8 } },

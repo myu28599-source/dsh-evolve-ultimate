@@ -815,12 +815,18 @@ test('plugin: explicit user preference auto-saves in lowRiskAuto mode and stays 
   const app = boot({ config: { approval: { lowRiskAuto: true }, inject: { budgetChars: 600, hardCapChars: 900 } } });
   try {
     await app.sessionStart('s1');
-    // Question should NOT become a preference
-    await app.ctx.emit(
-      'session/event',
-      { id: 's1' },
-      { type: 'user/message', ts: 10, data: { source: { kind: 'user' }, content: [{ type: 'text', text: '以后用 pnpm 还是 yarn 更好？' }] } },
-    );
+    // Question (with or without trailing '?') and one-off tool/test instructions must NOT become a preference
+    for (const ignored of [
+      '以后用 pnpm 还是 yarn 更好？',
+      '以后用 pnpm 还是 yarn 更好',
+      '用 evolve_remember 记住一条临时测试记忆，标题为 UI删除测试_临时',
+    ]) {
+      await app.ctx.emit(
+        'session/event',
+        { id: 's1' },
+        { type: 'user/message', ts: 10, data: { source: { kind: 'user' }, content: [{ type: 'text', text: ignored }] } },
+      );
+    }
     assert.equal(app.engine.db.get("SELECT COUNT(*) AS n FROM memory WHERE kind = 'preference'").n, 0);
 
     // Explicit strong preference auto-saves immediately in lowRiskAuto mode
