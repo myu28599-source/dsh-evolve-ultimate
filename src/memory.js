@@ -10,6 +10,29 @@ import { buildVolatility, classifyVolatility, readVolatility, tierDays } from '.
 
 const DAY_MS = 86_400_000;
 
+const SECRET_PATTERNS = [
+  /(?:^|[^A-Za-z0-9])sk-(?:proj-|svcacct-)?[A-Za-z0-9_-]{16,}/,
+  /\bgh[pousr]_[A-Za-z0-9]{20,}\b/,
+  /\bgithub_pat_[A-Za-z0-9_]{20,}\b/,
+  /\bAKIA[0-9A-Z]{16}\b/,
+  /\b(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{16,}\b/,
+  /\bxox[baprs]-[A-Za-z0-9-]{10,}\b/,
+  /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/,
+  /-----BEGIN\s+[A-Z ]+PRIVATE KEY-----/,
+  /\bBearer\s+[A-Za-z0-9._~+\/=-]{16,}/i,
+  /\b(?:api[_-]?key|secret|token|password|passwd|pwd|authorization)\s*[:=]\s*["']?[^\s"']{8,}/i,
+];
+export const containsSecret = (value) => {
+  if (value == null) return false;
+  const text = typeof value === 'string' ? value : JSON.stringify(value);
+  return SECRET_PATTERNS.some((re) => re.test(String(text ?? '')));
+};
+const assertNoSecretWrite = (fields) => {
+  for (const [field, value] of Object.entries(fields)) {
+    if (containsSecret(value)) throw new Error(`evolve: secret detected in memory ${field}; write rejected`);
+  }
+};
+
 function parseMetaJson(text) {
   try {
     const parsed = JSON.parse(text ?? '{}');
@@ -140,6 +163,8 @@ export function remember(db, tokenizer, cfg, input) {
   const rawBody = String(input.body ?? '').trim();
   const body = rawBody.length > limit ? `${rawBody.slice(0, limit - 1)}…` : rawBody;
   const tags = String(input.tags ?? '').trim();
+  const source = String(input.source ?? 'model:tool:evolve_remember');
+  assertNoSecretWrite({ title, body, tags, evidence: input.evidence ?? null, source });
   const normKey = fingerprint(title, body);
 
   const exact = db.get(
@@ -195,7 +220,7 @@ export function remember(db, tokenizer, cfg, input) {
       normKey,
       input.tier === 'core' || input.tier === 'ephemeral' ? input.tier : 'normal',
       'active',
-      String(input.source ?? 'model:tool:evolve_remember'),
+      source,
       input.sessionId ?? null,
       input.seq ?? null,
       input.evidence ?? null,
@@ -216,7 +241,7 @@ export function remember(db, tokenizer, cfg, input) {
       tags,
       'create',
       now,
-      String(input.source ?? 'model:tool:evolve_remember'),
+      source,
       sha1(`${title}\u0001${body}`),
     );
     indexMemory(h, tokenizer, { id, title, body, tags });
@@ -233,6 +258,7 @@ export function updateMemory(db, tokenizer, cfg, { id, title, body, tags, change
   const rawBody = body != null ? String(body).trim() : current.body;
   const nextBody = rawBody.length > cfg.memory.maxBodyChars ? `${rawBody.slice(0, cfg.memory.maxBodyChars - 1)}…` : rawBody;
   const nextTags = tags != null ? String(tags).trim() : current.tags;
+  assertNoSecretWrite({ title: nextTitle, body: nextBody, tags: nextTags });
   const version = Number(current.version) + 1;
 
   // Content changed → reclassify volatility and restart the review clock,

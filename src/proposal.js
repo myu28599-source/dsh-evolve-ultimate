@@ -35,6 +35,18 @@ export const RISK = {
   physical_delete: 'high',
 };
 
+const RISK_RANK = Object.freeze({ low: 0, medium: 1, high: 2 });
+const APPROVAL_MODES = new Set(['tiered', 'all', 'none']);
+/** 枚举校验+归一 risk：仅接受 low|medium|high（trim+lowercase），非法回退 RISK[kind]??'high'；且不得低于 kind 固有风险。 */
+export function normalizeRisk(risk, kind) {
+  const raw = typeof risk === 'string' ? risk.trim().toLowerCase() : '';
+  const parsed = Object.prototype.hasOwnProperty.call(RISK_RANK, raw) ? raw : null;
+  const baseRaw = RISK[kind] ?? 'high';
+  const base = Object.prototype.hasOwnProperty.call(RISK_RANK, baseRaw) ? baseRaw : 'high';
+  const candidate = parsed ?? base;
+  return RISK_RANK[candidate] >= RISK_RANK[base] ? candidate : base;
+}
+
 /** kv-backed review state for native skills (kept in sync with skill-audit.js). */
 const nativeReviewKey = (name) => `native-review:${name}`;
 function readNativeReview(db, name) {
@@ -83,12 +95,14 @@ export function audit(db, entry) {
 
 /** How a graded proposal is handled under the configured approval mode. */
 export function approvalPath(cfg, risk) {
-  const mode = cfg.approval.mode;
-  if (risk === 'high') return 'ask';
+  const approval = cfg && typeof cfg.approval === 'object' && cfg.approval ? cfg.approval : {};
+  const rawMode = typeof approval.mode === 'string' ? approval.mode.trim().toLowerCase() : '';
+  const mode = APPROVAL_MODES.has(rawMode) ? rawMode : 'tiered';
+  const graded = Object.prototype.hasOwnProperty.call(RISK_RANK, risk) ? risk : 'high';
+  if (graded === 'high') return 'ask';
   if (mode === 'all') return 'ask';
-  if (mode === 'none') return 'auto';
-  if (risk === 'low') return cfg.approval.lowRiskAuto ? 'auto' : 'ask';
-  return cfg.approval.mediumRequiresConfirm ? 'ask' : 'auto';
+  if (graded === 'low') return approval.lowRiskAuto === true ? 'auto' : 'ask';
+  return approval.mediumRequiresConfirm === false ? 'auto' : 'ask';
 }
 
 /**
@@ -115,7 +129,7 @@ export function createProposal(db, cfg, input, deps = {}) {
     return { ok: false, blocked: true, reasons: scan.hits };
   }
 
-  const risk = input.risk ?? RISK[kind] ?? 'high';
+  const risk = normalizeRisk(input.risk, kind);
   const path = approvalPath(cfg, risk);
   const id = newId('prp', now);
   const status = path === 'auto' ? 'approved' : 'pending';

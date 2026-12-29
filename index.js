@@ -88,6 +88,34 @@ export function messageText(message) {
     .trim();
 }
 
+export const normalizeApprovalOutcome = (value) => {
+  if (value === true) return 'allowed-once';
+  if (value === false) return 'rejected';
+  if (typeof value === 'string') {
+    const s = value.trim().toLowerCase();
+    if (['allowed-once', 'allowed_once', 'allowed', 'approved', 'approve', 'allow'].includes(s)) return 'allowed-once';
+    if (['rejected', 'denied', 'reject', 'deny'].includes(s)) return 'rejected';
+    if (['cancelled', 'canceled', 'cancel'].includes(s)) return 'cancelled';
+    return 'unavailable';
+  }
+  if (value && typeof value === 'object') {
+    for (const key of ['outcome', 'decision', 'result', 'status']) {
+      if (typeof value[key] === 'string') {
+        const r = normalizeApprovalOutcome(value[key]);
+        if (r !== 'unavailable') return r;
+      }
+    }
+    if (value.approved === true || value.allowed === true) return 'allowed-once';
+    if (value.approved === false || value.allowed === false) return 'rejected';
+    if (value.cancelled === true || value.canceled === true) return 'cancelled';
+  }
+  return 'unavailable';
+};
+export const resolveApprovalTimeoutMs = (cfg) => {
+  const n = Number(cfg?.approval?.timeoutMs);
+  return Number.isFinite(n) && n > 0 ? Math.min(Math.max(Math.trunc(n), 1000), 60000) : 15000;
+};
+
 /**
  * Build the engine that every surface shares. Deliberately free of Cordis
  * types: `apply()` below supplies the two Harness-facing callbacks.
@@ -660,22 +688,48 @@ export function apply(ctx, config = {}) {
       },
       getSessionQuery: () => service(ctx, 'sessionQuery'),
       approval: {
-        // Resolved per ask: the service may not exist yet at apply time, and an
-        // unavailable answer must leave the proposal pending rather than throw.
-        ask: ({ toolName, reason, exec }) => {
-          const approvalService = service(ctx, 'approval');
-          if (!approvalService?.request) return Promise.resolve('unavailable');
+        ask: async ({ toolName, reason, exec, risk, kind, proposalId } = {}) => {
+          let approvalService;
+          try { approvalService = service(ctx, 'approval'); } catch { return 'unavailable'; }
+          if (!approvalService?.request) return 'unavailable';
+          if (exec?.signal?.aborted) return 'unavailable';
+          const timeoutMs = resolveApprovalTimeoutMs(config);
+          let timer = null;
+          let onAbort = null;
           try {
-            return approvalService.request({
+            const request = approvalService.request({
               agent: exec?.agent,
               toolName,
               callId: exec?.callId,
               reason,
               displayReason: { en: reason, zh: reason },
               signal: exec?.signal,
+              risk: risk ?? 'high',
+              kind: kind ?? null,
+              proposalId: proposalId ?? null,
+              metadata: { risk: risk ?? 'high', kind: kind ?? null, proposalId: proposalId ?? null },
             });
+            const guards = [
+              Promise.resolve(request).then((v) => ({ kind: 'result', value: v }), () => ({ kind: 'exception' })),
+              new Promise((resolve) => {
+                timer = setTimeout(() => resolve({ kind: 'timeout' }), timeoutMs);
+                if (typeof timer?.unref === 'function') timer.unref();
+              }),
+            ];
+            if (exec?.signal?.addEventListener) {
+              guards.push(new Promise((resolve) => {
+                onAbort = () => resolve({ kind: 'aborted' });
+                exec.signal.addEventListener('abort', onAbort, { once: true });
+              }));
+            }
+            const first = await Promise.race(guards);
+            if (first.kind !== 'result') return 'unavailable';
+            return normalizeApprovalOutcome(first.value);
           } catch {
-            return Promise.resolve('unavailable');
+            return 'unavailable';
+          } finally {
+            if (timer) clearTimeout(timer);
+            if (onAbort) exec?.signal?.removeEventListener?.('abort', onAbort);
           }
         },
       },

@@ -152,6 +152,7 @@ export const DEFAULT_CONFIG = {
     mediumRequiresConfirm: true,
     highRisk: 'always-ask',
     numericHotkeys: true,
+    conflictWarnings: [],
   },
   composer: {
     dockEnabled: true,
@@ -200,6 +201,18 @@ function structuredCloneSafe(value) {
 const clampPositive = (value, fallback) => {
   const n = Number(value);
   return Number.isFinite(n) && n > 0 ? n : fallback;
+};
+
+// Strict boolean coercion: only boolean/0|1/"true|false"/"yes|no"/"on|off", else fallback.
+const toBoolStrict = (value, fallback) => {
+  if (typeof value === 'boolean') return value;
+  if (typeof value === 'number') return value === 0 ? false : value === 1 ? true : Boolean(fallback);
+  if (typeof value === 'string') {
+    const s = value.trim().toLowerCase();
+    if (s === 'true' || s === '1' || s === 'yes' || s === 'on') return true;
+    if (s === 'false' || s === '0' || s === 'no' || s === 'off' || s === '') return false;
+  }
+  return Boolean(fallback);
 };
 
 /** Merge + coerce the values the engine depends on being sane. */
@@ -298,6 +311,27 @@ export function normalizeConfig(raw = {}) {
   cfg.auxModel.apiKeyEnv = String(cfg.auxModel.apiKeyEnv ?? '').trim();
   // The only supported fallback is deterministic ordering: no second free model.
   cfg.auxModel.fallback = 'deterministic';
+  // --- approval ----------------------------------------------------------
+  const approvalDefaults = structuredCloneSafe(DEFAULT_CONFIG.approval);
+  const approvalWarnings = [];
+  if (!isPlainObject(cfg.approval)) {
+    cfg.approval = { ...approvalDefaults };
+    approvalWarnings.push('approval_not_object_fallback_default');
+  }
+  const rawApprovalMode = String(cfg.approval.mode ?? '').trim().toLowerCase();
+  const approvalModes = ['tiered', 'all', 'none'];
+  if (!approvalModes.includes(rawApprovalMode)) {
+    approvalWarnings.push(`approval_mode_invalid_fallback_tiered:${rawApprovalMode}`);
+    cfg.approval.mode = 'tiered';
+  } else {
+    cfg.approval.mode = rawApprovalMode;
+  }
+  cfg.approval.lowRiskAuto = toBoolStrict(cfg.approval.lowRiskAuto, approvalDefaults.lowRiskAuto);
+  cfg.approval.mediumRequiresConfirm = toBoolStrict(cfg.approval.mediumRequiresConfirm, approvalDefaults.mediumRequiresConfirm);
+  if (cfg.approval.mode === 'none' && cfg.approval.mediumRequiresConfirm) {
+    approvalWarnings.push('approval_mode_none_medium_requires_confirm_conflict');
+  }
+  cfg.approval.conflictWarnings = approvalWarnings;
   if (!isPlainObject(cfg.skillAudit)) cfg.skillAudit = { nativeStaleDays: 180, retireGraceDays: 30 };
   cfg.skillAudit.nativeStaleDays = Math.max(1, Math.trunc(clampPositive(cfg.skillAudit.nativeStaleDays, 180)));
   cfg.skillAudit.retireGraceDays = Math.max(0, Math.trunc(Number(cfg.skillAudit.retireGraceDays) || 0));

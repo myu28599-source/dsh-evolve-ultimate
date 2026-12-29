@@ -5,7 +5,7 @@
  */
 import { scanText } from './guard.js';
 import { getMemory, listMemories, remember, setMemoryStatus, similarity } from './memory.js';
-import { createProposal, getProposal, numberedQueue, rejectProposal, rollbackProposal } from './proposal.js';
+import { approvalPath, createProposal, getProposal, normalizeRisk, numberedQueue, rejectProposal, rollbackProposal } from './proposal.js';
 import { approveProposal } from './proposal.js';
 import { audit } from './proposal.js';
 import { recall, touchMemories } from './recall.js';
@@ -49,23 +49,42 @@ export function buildTools({ db, cfg, tokenizer, resolveProject, invalidateSkill
    * or unavailable answer leaves the proposal pending — the numbered queue
    * stays the source of truth and the fallback.
    */
-  const gateAsk = async (created, { toolName, exec, reason }) => {
-    if (!approval?.ask || !created?.ok || created.path !== 'ask') return created;
+  const APPROVAL_OUTCOMES = new Set(['allowed-once', 'rejected', 'cancelled', 'unavailable']);
+  const gateAsk = async (created, { toolName, exec, reason, kind } = {}) => {
+    if (!created?.ok || !created?.proposal) return created;
+    const proposal = created.proposal;
+    const risk = normalizeRisk(proposal.risk, proposal.kind ?? kind);
+    const kindName = proposal.kind ?? kind ?? null;
+    const expectedPath = approvalPath(cfg, risk);
+    const mustAsk = expectedPath === 'ask' || created.path === 'ask';
+    if (mustAsk && created.path !== 'ask') {
+      let rolledBack = null;
+      try {
+        rolledBack = rollbackProposal(db, cfg, proposal.id, { ...deps, actor: 'system', now: clock() });
+      } catch { rolledBack = null; }
+      return { ...created, ok: false, blocked: true, path: 'ask', outcome: 'unavailable', risk, kind: kindName, riskRecheck: { expectedPath, actualPath: created.path ?? null }, error: 'proposal path mismatch: risk recheck requires approval', rolledBack };
+    }
+    if (!mustAsk) return { ...created, risk, kind: kindName };
+    if (!approval?.ask) {
+      return { ...created, path: 'ask', outcome: 'unavailable', risk, kind: kindName, approvalUnavailable: true };
+    }
     let outcome = 'unavailable';
     try {
-      outcome = await approval.ask({ toolName, reason, exec });
+      const raw = await approval.ask({ toolName, reason, exec, risk, kind: kindName, proposalId: proposal.id });
+      const normalized = typeof raw === 'string' ? raw.trim().toLowerCase() : raw;
+      outcome = APPROVAL_OUTCOMES.has(normalized) ? normalized : 'unavailable';
     } catch {
       outcome = 'unavailable';
     }
     if (outcome === 'allowed-once') {
-      const applied = approveProposal(db, cfg, created.proposal.id, { actor: 'user', note: 'native approval', now: clock() }, deps);
-      return { ...created, path: 'approved', outcome, applied };
+      const applied = approveProposal(db, cfg, proposal.id, { actor: 'user', note: 'native approval', now: clock() }, deps);
+      return { ...created, path: 'approved', outcome, risk, kind: kindName, applied };
     }
     if (outcome === 'rejected' || outcome === 'cancelled') {
-      rejectProposal(db, created.proposal.id, { actor: 'user', note: `native approval: ${outcome}`, now: clock() });
-      return { ...created, path: 'rejected', outcome };
+      rejectProposal(db, proposal.id, { actor: 'user', note: `native approval: ${outcome}`, now: clock() });
+      return { ...created, path: 'rejected', outcome, risk, kind: kindName };
     }
-    return { ...created, outcome };
+    return { ...created, path: 'ask', outcome: 'unavailable', risk, kind: kindName, approvalUnavailable: true };
   };
 
   const definitions = [
@@ -239,13 +258,17 @@ export function buildTools({ db, cfg, tokenizer, resolveProject, invalidateSkill
           toolName: 'evolve_skill_save',
           exec,
           reason: `skill ${kind === 'skill_update' ? 'update' : 'create'}: ${args?.name}`,
+          kind,
         });
+        if (gated.ok === false) return { ok: false, blocked: true, path: gated.path, approval: gated.outcome ?? null, proposalId: gated.proposal.id, kind: gated.kind ?? kind, risk: gated.proposal.risk, status: getProposal(db, gated.proposal.id)?.status ?? gated.proposal.status, applied: null, error: gated.error, riskRecheck: gated.riskRecheck };
         return {
           ok: true,
           path: gated.path,
           approval: gated.outcome ?? null,
           proposalId: gated.proposal.id,
+          kind: gated.kind ?? kind,
           risk: gated.proposal.risk,
+          approvalUnavailable: gated.approvalUnavailable ?? false,
           status: gated.applied ? gated.applied.proposal.status : getProposal(db, gated.proposal.id)?.status ?? gated.proposal.status,
           applied: gated.applied?.applied ?? null,
         };
@@ -389,14 +412,16 @@ export function buildTools({ db, cfg, tokenizer, resolveProject, invalidateSkill
           deps,
         );
         if (!created.ok) return { ok: false, blocked: true, reasons: created.reasons };
-        const gated = await gateAsk(created, { toolName: 'evolve_propose', exec, reason: `${kind}${args?.id ? `: ${args.id}` : ''}` });
+        const gated = await gateAsk(created, { toolName: 'evolve_propose', exec, reason: `${kind}${args?.id ? `: ${args.id}` : ''}`, kind });
+        if (gated.ok === false) return { ok: false, blocked: true, path: gated.path, approval: gated.outcome ?? null, proposalId: gated.proposal.id, kind: gated.kind ?? kind, risk: gated.proposal.risk, status: getProposal(db, gated.proposal.id)?.status ?? gated.proposal.status, applied: null, error: gated.error, riskRecheck: gated.riskRecheck };
         return {
           ok: true,
           path: gated.path,
           approval: gated.outcome ?? null,
           proposalId: gated.proposal.id,
-          kind,
+          kind: gated.kind ?? kind,
           risk: gated.proposal.risk,
+          approvalUnavailable: gated.approvalUnavailable ?? false,
           status: gated.applied ? gated.applied.proposal.status : gated.proposal.status,
           applied: gated.applied?.applied ?? null,
         };
@@ -513,14 +538,20 @@ export function buildTools({ db, cfg, tokenizer, resolveProject, invalidateSkill
           toolName: 'evolve_forget',
           exec,
           reason: `${mode === 'delete' ? 'permanent delete' : 'archive'} memory: ${args?.id}`,
+          kind: mode === 'delete' ? 'physical_delete' : 'memory_archive',
         });
+        if (gated.ok === false) return { ok: false, blocked: true, path: gated.path, approval: gated.outcome ?? null, proposalId: gated.proposal.id, kind: gated.kind ?? (mode === 'delete' ? 'physical_delete' : 'memory_archive'), risk: gated.proposal.risk, status: getProposal(db, gated.proposal.id)?.status ?? gated.proposal.status, applied: null, error: gated.error, riskRecheck: gated.riskRecheck };
         return {
           ok: true,
           mode,
           path: gated.path,
           approval: gated.outcome ?? null,
           proposalId: gated.proposal.id,
+          kind: gated.kind ?? (mode === 'delete' ? 'physical_delete' : 'memory_archive'),
           risk: gated.proposal.risk,
+          approvalUnavailable: gated.approvalUnavailable ?? false,
+          status: gated.applied ? gated.applied.proposal.status : getProposal(db, gated.proposal.id)?.status ?? gated.proposal.status,
+          applied: gated.applied?.applied ?? null,
         };
       },
     },

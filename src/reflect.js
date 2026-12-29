@@ -30,7 +30,19 @@ const QUESTION_LIKE_RE =
   /(?:[?？]$|(?:吗|呢|么)[。！!\s]*$|还是|更好|好不好|行不行|是不是|能不能|要不要|有没有|可不可以|值不值得|是否|哪个|哪款|哪种|哪些|什么|怎么|如何|为什么|为啥|\b(?:which|should\s+i|is\s+it\s+better|would\s+you\s+recommend|do\s+you\s+think)\b)/i;
 const NON_PREF_TASK_RE =
   /(?:evolve_remember|evolve_skill_save|evolve_forget|evolve_propose|临时测试|测试记忆|一条测试|临时.{0,6}记忆|测试完即删|验收测试)/i;
-const SECRET_LIKE_RE = /(?:sk-[A-Za-z0-9]{16,}|ghp_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16}|-----BEGIN\s+[A-Z ]+KEY-----)/;
+const SECRET_LIKE_RES = [
+  /(?:^|[^A-Za-z0-9])sk-(?:proj-|svcacct-)?[A-Za-z0-9_-]{16,}/,
+  /\bgh[pousr]_[A-Za-z0-9]{20,}\b/,
+  /\bgithub_pat_[A-Za-z0-9_]{20,}\b/,
+  /\bAKIA[0-9A-Z]{16}\b/,
+  /\b(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{16,}\b/,
+  /\bxox[baprs]-[A-Za-z0-9-]{10,}\b/,
+  /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/,
+  /-----BEGIN\s+[A-Z ]+PRIVATE KEY-----/,
+  /\bBearer\s+[A-Za-z0-9._~+/=-]{16,}/i,
+  /\b(?:api[_-]?key|secret|token|password|passwd|pwd|authorization)\s*[:=]\s*["']?[^\s"']{8,}/i,
+];
+const containsSecret = (value) => SECRET_LIKE_RES.some((re) => re.test(String(value ?? '')));
 
 /**
  * Extract an explicit, durable user preference or correction from a human prompt.
@@ -41,7 +53,7 @@ export function extractUserPreference(text) {
   if (raw.length < 6 || raw.length > 240) return null;
   if (QUESTION_LIKE_RE.test(raw)) return null;
   if (NON_PREF_TASK_RE.test(raw)) return null;
-  if (SECRET_LIKE_RE.test(raw)) return null;
+  if (containsSecret(raw)) return null;
   const isStrong = PREF_STRONG_RE.test(raw);
   const isSoft = !isStrong && PREF_SOFT_RE.test(raw);
   if (!isStrong && !isSoft) return null;
@@ -121,6 +133,7 @@ function hasMemoryTitled(db, projectId, title) {
  * retires the signal from `hotSignals`; this one says why.
  */
 const DEDUPE_CONSUMED_BY = 'dedupe:existing-proposal';
+const FILTERED_CONSUMED_BY = 'filtered:extract-rejected';
 
 const shortHash = (value) => fingerprint(value).slice(0, 6);
 
@@ -206,8 +219,16 @@ export function reflectSession({ db, cfg, tokenizer, now = Date.now() }, { sessi
   const proposals = [];
   for (const signal of preferences) {
     const sample = String(signal.sample ?? signal.norm_key);
+    if (containsSecret(sample)) {
+      if (signal.id) consumeSignal(db, signal.id, FILTERED_CONSUMED_BY);
+      continue;
+    }
     const parsed = extractUserPreference(sample);
-    const title = parsed?.title || `用户偏好：${sample.slice(0, 40)}`;
+    if (!parsed) {
+      if (signal.id) consumeSignal(db, signal.id, FILTERED_CONSUMED_BY);
+      continue;
+    }
+    const title = parsed.title;
     if (hasOpenProposal(db, 'memory_write', title)) continue;
     const created = createProposal(
       db,
@@ -217,13 +238,13 @@ export function reflectSession({ db, cfg, tokenizer, now = Date.now() }, { sessi
         projectId,
         origin: 'reflect',
         sessionId,
-        confidence: Math.min(0.95, (parsed?.confidence ?? 0.75) + Math.min(0.15, (Number(signal.count) - 1) * 0.05)),
-        evidence: [{ quote: sample, count: Number(signal.count) }],
+        confidence: Math.min(0.95, parsed.confidence + Math.min(0.15, (Number(signal.count) - 1) * 0.05)),
+        evidence: [{ quote: parsed.body, count: Number(signal.count) }],
         payload: {
           kind: 'preference',
           title,
-          body: parsed?.body || sample.slice(0, 200),
-          tags: parsed?.tags || 'preference user-habit auto-evolved',
+          body: parsed.body,
+          tags: parsed.tags,
         },
       },
       deps,
