@@ -1135,14 +1135,14 @@ window.__ModuleLoader__.load({
       { path: 'auxModel.apiBase', label: 'API 地址', type: 'text', hint: '如 https://api.deepseek.com/v1；启用自定义 API 后，沉淀用的会话样本会发送到该地址', modes: ['custom'] },
       { path: 'auxModel.apiKey', label: 'API Key', type: 'password', hint: 'Agnes 模式下只填 Agnes 的 Key；保存在 DSH profile 配置中；留空/不改则保持原值', modes: ['agnes', 'custom'] },
       { path: 'auxModel.apiKeyEnv', label: 'Key 环境变量名', type: 'text', hint: '可选，如 EVOLVE_AUX_API_KEY；面板 Key 为空时从该环境变量取 Key', modes: ['custom'] },
-      { path: 'approval.mode', label: '审批档位', type: 'select', options: [['tiered', '分级（推荐）'], ['all', '全部人工'], ['none', '全部自动']] },
+      { path: 'approval.mode', label: '审批档位', type: 'select', options: [['tiered', '分级（推荐）'], ['all', '全部人工'], ['none', '低危自动（中/高危仍确认）']] },
       { path: 'approval.lowRiskAuto', label: '低危自动落库', type: 'switch', hint: '踩坑记忆、归档不需要再批准' },
       { path: 'approval.mediumRequiresConfirm', label: '中危需确认', type: 'switch' },
-      { path: 'composer.dockEnabled', label: '会话审批按钮', type: 'switch', hint: '关掉后输入框下方不再显示 Evolve 快捷按钮' },
+      { path: 'composer.dockEnabled', label: '会话审批按钮', type: 'switch', hint: '平时不显示；有待批提案时才在会话页弹出批准/拒绝按钮，处理完自动消失' },
       { path: 'nativeSkills.enabled', label: '发现 DSH 原生技能', type: 'switch', hint: '在技能栏只读列出 DSH 已装技能，可导入为带版本历史的 Evolve 技能' },
       { path: 'skillAudit.nativeStaleDays', label: '官方技能过期天数', type: 'number', min: 1, max: 3650, hint: '官方技能内容超过该天数未变化会被审计标为 stale-content' },
       { path: 'skillAudit.retireGraceDays', label: '技能退役宽限（天）', type: 'number', min: 0, max: 3650 },
-      { path: 'reminders.enabled', label: '待批提醒', type: 'switch', hint: '关掉后会话页 dock 不再展开待批收件箱，只保留命令小条' },
+      { path: 'reminders.enabled', label: '待批提醒', type: 'switch', hint: '关掉后会话页不再弹出待批按钮（设置页和 /evolve 仍可处理）' },
       { path: 'reminders.staleAfterHours', label: '待批超时提醒（小时）', type: 'number', min: 1, max: 720 },
       { path: 'reminders.escalateAfterDays', label: '待批升级提醒（天）', type: 'number', min: 1, max: 90, hint: '有高危提案或最老待批超过该天数时，收起的收件箱会自动重新展开' },
       { path: 'reminders.dockPollSeconds', label: 'dock 轮询间隔（秒）', type: 'number', min: 15, max: 600 },
@@ -1802,13 +1802,14 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * Conversation-page approval inbox. With nothing pending it idles as a
-     * 44px floating ball (tap for the command chips); when proposals are
-     * waiting it pops open into approval cards whose 批准/拒绝 buttons call
-     * the same action route as the settings page — no settings trip, no slash
-     * command to type. It polls the snapshot so proposals created by the
-     * patrol mid-session surface on their own. With reminders off it keeps
-     * only the legacy slim command strip.
+     * Conversation-page approval inbox. Invisible while nothing is pending
+     * (no floating ball, no command strip); when proposals are waiting it
+     * pops open into approval cards whose 批准/拒绝 buttons call the same
+     * action route as the settings page — no settings trip, no slash
+     * command to type. Deciding the last proposal hides it again. It polls
+     * the snapshot so proposals created by the patrol mid-session surface
+     * on their own. With reminders off it never pops up (settings page and
+     * /evolve still work).
      */
     function EvolveDock(props) {
       const actions = props && props.inputActions;
@@ -1932,15 +1933,7 @@ window.__ModuleLoader__.load({
       useHostTheme();
       ensureDockKeyframes();
 
-      if (!setDraft || !dockEnabled) return null;
-
-      const send = (draft) => {
-        try {
-          setDraft(draft);
-        } catch {
-          /* nothing to show */
-        }
-      };
+      if (!dockEnabled) return null; // approval buttons use fetch, not the draft API
 
       const decide = (proposal, action) => {
         if (action === 'approve' && proposal.risk === 'high' && confirmId !== proposal.id) {
@@ -1965,174 +1958,12 @@ window.__ModuleLoader__.load({
           });
       };
 
-      /** Begin a ball move ('move') or resize ('resize') drag from a pointerdown. */
-      const startBallDrag = (event, kind) => {
-        if (event && typeof event.preventDefault === 'function') event.preventDefault();
-        const vw = viewportWidth();
-        const vh = viewportHeight();
-        const origin =
-          ball.x == null || ball.y == null
-            ? vw && vh
-              ? defaultBallPosition(vw, vh, ball.size)
-              : { x: 0, y: 0 }
-            : { x: ball.x, y: ball.y };
-        dragRef.current = {
-          kind,
-          startX: event?.clientX ?? 0,
-          startY: event?.clientY ?? 0,
-          originX: origin.x,
-          originY: origin.y,
-          originSize: ball.size,
-          moved: false,
-          final: null,
-        };
-      };
-
-      /** Back to the default spot and size (right edge, centred, 44px). */
-      const resetBall = () => {
-        const vw = viewportWidth();
-        const vh = viewportHeight();
-        const size = BALL_DEFAULT_SIZE;
-        const next = vw && vh ? { ...defaultBallPosition(vw, vh, size), size } : { x: null, y: null, size };
-        setBallState(next);
-        writeBallPrefs(next);
-      };
-
-      const chipsRow = (extra) =>
-        h(
-          'div',
-          { style: { ...dockRowStyle(), animation: DOCK_ENTER }, 'data-evolve': 'dock' },
-          h('span', { style: DOCK_LABEL() }, 'Evolve'),
-          ...CHIPS.map((chip) =>
-            h('button', { key: chip.id, type: 'button', title: chip.draft, style: chipStyleFor(chip.tone), onClick: () => send(chip.draft) }, chip.label),
-          ),
-          ...(extra ? [extra] : []),
-        );
-
-      // Before the first snapshot arrives, keep the legacy chip row so the
-      // approval controls never flash away during load.
-      if (!loaded) return chipsRow(null);
-
+      // Nothing to decide -> render nothing at all. Before the first
+      // snapshot this also avoids flashing controls that then vanish.
+      if (!loaded) return null;
       const proposals = snapshot?.proposals ?? [];
       const remindersOn = snapshot?.config?.['reminders.enabled'] !== false;
-
-      if (proposals.length === 0 || !remindersOn) {
-        if (showCommands) {
-          return chipsRow(
-            h(
-              'div',
-              { key: 'dock-commands-extra', style: { display: 'flex', gap: 6 } },
-              h('button', { key: 'hide-commands', type: 'button', style: chipStyleFor('info'), onClick: () => setShowCommands(false) }, '收起'),
-              h(
-                'button',
-                { key: 'reset-ball', type: 'button', style: chipStyleFor('info'), title: '把悬浮球放回右侧中间、恢复默认大小', onClick: resetBall },
-                '复位位置',
-              ),
-            ),
-          );
-        }
-        // Reminders off keeps the legacy slim strip (command entry only, no
-        // inbox). Reminders on idles as a floating ball that takes no row:
-        // tap it for the commands, and it comes back once approvals clear.
-        if (!remindersOn) {
-          return h(
-            'div',
-            { style: { ...dockRowStyle(), animation: DOCK_ENTER }, 'data-evolve': 'dock' },
-            h('span', { style: DOCK_LABEL() }, 'Evolve'),
-            h('button', { key: 'show-commands', type: 'button', style: chipStyleFor('info'), onClick: () => setShowCommands(true) }, '命令'),
-          );
-        }
-        // Standby ball: draggable, resizable via its corner grip, and parked
-        // at the right edge, vertically centred, by default — the old
-        // bottom-right spot sat on top of the composer's submit button.
-        // No saved spot / unknown viewport falls back to CSS positioning
-        // (right edge, centred) instead of pixel coordinates.
-        const ballPositionStyle =
-          ball.x == null || ball.y == null
-            ? { right: BALL_MARGIN, top: '50%', transform: 'translateY(-50%)' }
-            : { left: ball.x, top: ball.y };
-        return h(
-          'div',
-          { style: { display: 'flex', justifyContent: 'flex-end' }, 'data-evolve': 'dock' },
-          h(
-            'div',
-            {
-              key: 'dock-ball-wrap',
-              style: {
-                position: 'fixed',
-                ...ballPositionStyle,
-                width: ball.size,
-                height: ball.size,
-                zIndex: 50,
-                animation: DOCK_ENTER,
-              },
-            },
-            h(
-              'button',
-              {
-                key: 'dock-ball',
-                type: 'button',
-                title: 'Evolve 命令（按住拖动可移动，右下角可调大小）',
-                'aria-label': 'Evolve 命令',
-                style: {
-                  width: '100%',
-                  height: '100%',
-                  borderRadius: '50%',
-                  border: `1px solid ${T.borderStrong}`,
-                  background: T.bg2,
-                  color: T.primary,
-                  fontSize: Math.max(14, Math.round(ball.size * 0.45)),
-                  fontWeight: 700,
-                  lineHeight: `${ball.size}px`,
-                  textAlign: 'center',
-                  cursor: 'grab',
-                  padding: 0,
-                  boxShadow: '0 4px 16px rgba(0,0,0,0.35)',
-                  touchAction: 'none',
-                  userSelect: 'none',
-                },
-                onPointerDown: (event) => startBallDrag(event, 'move'),
-                onClick: () => {
-                  if (suppressClickRef.current) return;
-                  setShowCommands(true);
-                },
-              },
-              'E',
-            ),
-            h(
-              'span',
-              {
-                key: 'dock-ball-grip',
-                role: 'button',
-                'aria-label': '调整悬浮球大小',
-                title: '拖动调整大小',
-                style: {
-                  position: 'absolute',
-                  right: -5,
-                  bottom: -5,
-                  width: 16,
-                  height: 16,
-                  borderRadius: '50%',
-                  border: `1px solid ${T.borderStrong}`,
-                  background: T.bg1,
-                  color: T.primarySoft,
-                  fontSize: 10,
-                  lineHeight: '14px',
-                  textAlign: 'center',
-                  cursor: 'nwse-resize',
-                  touchAction: 'none',
-                  userSelect: 'none',
-                },
-                onPointerDown: (event) => {
-                  if (event && typeof event.stopPropagation === 'function') event.stopPropagation();
-                  startBallDrag(event, 'resize');
-                },
-              },
-              '↘',
-            ),
-          ),
-        );
-      }
+      if (proposals.length === 0 || !remindersOn) return null;
 
       if (collapsed) {
         return h(

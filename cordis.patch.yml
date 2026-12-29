@@ -22,7 +22,8 @@
         auxRateLimitRpm: 10
         approval:
           mode: tiered
-          lowRiskAuto: false
+          lowRiskAuto: true
+          mediumRequiresConfirm: true
         ledger:
           enabled: true
           compressToolOutputs: false

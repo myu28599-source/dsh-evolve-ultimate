@@ -101,7 +101,7 @@ export function approvalPath(cfg, risk) {
   const graded = Object.prototype.hasOwnProperty.call(RISK_RANK, risk) ? risk : 'high';
   if (graded === 'high') return 'ask';
   if (mode === 'all') return 'ask';
-  if (graded === 'low') return approval.lowRiskAuto === true ? 'auto' : 'ask';
+  if (graded === 'low') return approval.lowRiskAuto === true || mode === 'none' ? 'auto' : 'ask';
   return approval.mediumRequiresConfirm === false ? 'auto' : 'ask';
 }
 
@@ -320,7 +320,7 @@ export function applyProposal(db, cfg, id, deps = {}) {
         // review clock and stamp the verification. Content and status are
         // deliberately untouched; rejecting the proposal is the user's
         // signal that it went stale (they archive it from the panel).
-        const before = getMemory(db, payload.id);
+        const before = getMemory(db, payload.id, { projectId: proposal.project_id });
         if (!before) throw new Error(`evolve: memory ${payload.id} not found`);
         result.memoryId = payload.id;
         const prev = readVolatility(before);
@@ -339,11 +339,12 @@ export function applyProposal(db, cfg, id, deps = {}) {
         break;
       }
       case 'memory_update': {
-        const before = getMemory(db, payload.id);
+        const before = getMemory(db, payload.id, { projectId: proposal.project_id });
         if (!before) throw new Error(`evolve: memory ${payload.id} not found`);
         result.previousVersion = Number(before.version);
         const after = updateMemory(db, tokenizer, cfg, {
           id: payload.id,
+          projectId: proposal.project_id,
           title: payload.title,
           body: payload.body,
           tags: payload.tags,
@@ -358,19 +359,20 @@ export function applyProposal(db, cfg, id, deps = {}) {
       case 'memory_merge': {
         const ids = Array.isArray(payload.ids) ? payload.ids : [];
         if (ids.length < 2) throw new Error('evolve: merge needs at least two memories');
-        const primary = getMemory(db, ids[0]);
+        const primary = getMemory(db, ids[0], { projectId: proposal.project_id });
         if (!primary) throw new Error(`evolve: memory ${ids[0]} not found`);
         result.previousVersion = Number(primary.version);
         result.archived = [];
         for (const otherId of ids.slice(1)) {
-          const other = getMemory(db, otherId);
+          const other = getMemory(db, otherId, { projectId: proposal.project_id });
           if (!other) continue;
-          markConflict(db, primary.id, other.id, { actor: 'merge', now });
-          setMemoryStatus(db, tokenizer, otherId, 'archived', { reason: `merged into ${primary.id}`, now });
+          markConflict(db, primary.id, other.id, { actor: 'merge', now, projectId: proposal.project_id });
+          setMemoryStatus(db, tokenizer, otherId, 'archived', { reason: `merged into ${primary.id}`, now, projectId: proposal.project_id });
           result.archived.push(otherId);
         }
         const merged = updateMemory(db, tokenizer, cfg, {
           id: primary.id,
+          projectId: proposal.project_id,
           title: payload.title ?? primary.title,
           body: payload.body ?? primary.body,
           tags: payload.tags ?? primary.tags,
@@ -384,10 +386,10 @@ export function applyProposal(db, cfg, id, deps = {}) {
         break;
       }
       case 'memory_archive': {
-        const before = getMemory(db, payload.id);
+        const before = getMemory(db, payload.id, { projectId: proposal.project_id });
         if (!before) throw new Error(`evolve: memory ${payload.id} not found`);
         result.previousStatus = before.status;
-        setMemoryStatus(db, tokenizer, payload.id, payload.status ?? 'archived', { reason: payload.reason ?? 'archived', now });
+        setMemoryStatus(db, tokenizer, payload.id, payload.status ?? 'archived', { reason: payload.reason ?? 'archived', now, projectId: proposal.project_id });
         result.memoryId = payload.id;
         break;
       }
@@ -396,7 +398,7 @@ export function applyProposal(db, cfg, id, deps = {}) {
           throw new Error('evolve: physical delete is disabled by security.physicalDelete');
         }
         if (payload.target === 'memory') {
-          const row = purgeMemory(db, payload.id);
+          const row = purgeMemory(db, payload.id, { projectId: proposal.project_id });
           if (!row) throw new Error(`evolve: memory ${payload.id} not found`);
           result.purged = { kind: 'memory', id: payload.id, title: row.title };
         } else if (payload.target === 'skill') {
@@ -572,7 +574,7 @@ export function rollbackProposal(db, cfg, id, { actor = 'user', now = Date.now()
         // bumped an existing memory's confidence/heat, and tombstoning that
         // would delete the user's own memory.
         if (applied.memoryId && applied.created === true) {
-          setMemoryStatus(db, tokenizer, applied.memoryId, 'tombstone', { reason: `rollback:${id}`, now });
+          setMemoryStatus(db, tokenizer, applied.memoryId, 'tombstone', { reason: `rollback:${id}`, now, projectId: proposal.project_id });
           report.reverted.push(`memory:${applied.memoryId}:tombstone`);
         } else if (applied.memoryId) {
           report.skipped.push(`memory:${applied.memoryId}:not-created-here`);
@@ -588,25 +590,25 @@ export function rollbackProposal(db, cfg, id, { actor = 'user', now = Date.now()
       }
       case 'memory_update': {
         if (applied.memoryId && applied.previousVersion != null) {
-          restoreRevision(db, tokenizer, { id: applied.memoryId, version: applied.previousVersion, now, actor });
+          restoreRevision(db, tokenizer, { id: applied.memoryId, version: applied.previousVersion, now, actor, projectId: proposal.project_id });
           report.reverted.push(`memory:${applied.memoryId}@${applied.previousVersion}`);
         }
         break;
       }
       case 'memory_merge': {
         for (const otherId of applied.archived ?? []) {
-          setMemoryStatus(db, tokenizer, otherId, 'active', { now });
+          setMemoryStatus(db, tokenizer, otherId, 'active', { now, projectId: proposal.project_id });
           report.reverted.push(`memory:${otherId}:active`);
         }
         if (applied.memoryId && applied.previousVersion != null) {
-          restoreRevision(db, tokenizer, { id: applied.memoryId, version: applied.previousVersion, now, actor });
+          restoreRevision(db, tokenizer, { id: applied.memoryId, version: applied.previousVersion, now, actor, projectId: proposal.project_id });
           report.reverted.push(`memory:${applied.memoryId}@${applied.previousVersion}`);
         }
         break;
       }
       case 'memory_archive': {
         if (applied.memoryId) {
-          setMemoryStatus(db, tokenizer, applied.memoryId, applied.previousStatus ?? 'active', { now });
+          setMemoryStatus(db, tokenizer, applied.memoryId, applied.previousStatus ?? 'active', { now, projectId: proposal.project_id });
           report.reverted.push(`memory:${applied.memoryId}:${applied.previousStatus ?? 'active'}`);
         }
         break;

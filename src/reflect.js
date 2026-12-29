@@ -503,7 +503,7 @@ export function proposeMerges({ db, cfg, tokenizer, now = Date.now() }, { projec
           const rightNums = extractNumbers(`${right.title} ${right.body}`);
           if (leftNums.size > 0 && rightNums.size > 0) {
             const diff = [...leftNums].some((n) => !rightNums.has(n)) || [...rightNums].some((n) => !leftNums.has(n));
-            if (diff) markConflict(db, left.id, right.id, { actor: 'patrol', now });
+            if (diff) markConflict(db, left.id, right.id, { actor: 'patrol', now, projectId: left.project_id });
           }
         }
         continue;

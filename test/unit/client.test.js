@@ -77,41 +77,35 @@ test('client: the module registers the settings page, the bundle page and the do
   assert.equal(dock.options.id, 'evolve-approval');
 });
 
-test('client: without inputActions the dock renders nothing', () => {
+test('client: approval buttons pop up without the draft API', () => {
   const { registrations } = mount();
-  const Component = find(registrations, 'conversation.composer.dock').component;
-  assert.equal(Component({}), null);
-  assert.equal(Component({ inputActions: {} }), null);
-});
-
-test('client: chips write /evolve lines through the official draft API', () => {
-  const { registrations } = mount();
-  const Component = find(registrations, 'conversation.composer.dock').component;
-  const drafts = [];
-  const tree = Component({ inputActions: { setDraft: (text) => drafts.push(text) } });
-  assert.ok(tree, 'renders an element when the API exists');
-  const buttons = tree.children.filter((child) => child && child.type === 'button');
-  assert.equal(buttons.length, 5);
-  assert.deepEqual(
-    buttons.map((button) => button.props.title),
-    ['/evolve', '/evolve 1', '/evolve 2', '/evolve reject 1', '/evolve status'],
-  );
-  for (const button of buttons) button.props.onClick();
-  assert.deepEqual(drafts, ['/evolve', '/evolve 1', '/evolve 2', '/evolve reject 1', '/evolve status']);
-});
-
-test('client: a throwing draft API is contained', () => {
-  const { registrations } = mount();
-  const Component = find(registrations, 'conversation.composer.dock').component;
-  const tree = Component({
-    inputActions: {
-      setDraft() {
-        throw new Error('composer busy');
-      },
-    },
-  });
-  const button = tree.children.find((child) => child && child.type === 'button');
-  assert.doesNotThrow(() => button.props.onClick());
+  const Dock = find(registrations, 'conversation.composer.dock').component;
+  const originalUseState = React.useState;
+  const originalUseEffect = React.useEffect;
+  const snapshot = {
+    ok: true,
+    proposals: [{ id: 'prp_1', index: 1, kind: 'memory_update', risk: 'medium', summary: '更新记忆', ageMinutes: 2 }],
+    reminders: { total: 1, overdueCount: 0, escalated: false },
+    config: { 'composer.dockEnabled': true, 'reminders.enabled': true, 'reminders.dockPollSeconds': 60 },
+  };
+  const states = [true, snapshot, true, false, false, null, null, 60, { x: null, y: null, size: 44 }];
+  let hookIdx = 0;
+  React.useState = (initial) => {
+    const value = hookIdx < states.length ? states[hookIdx] : initial;
+    hookIdx += 1;
+    return [value, () => {}];
+  };
+  React.useEffect = () => {};
+  try {
+    const tree = Dock({});
+    assert.ok(tree, 'pending approval renders even without inputActions');
+    const text = JSON.stringify(tree);
+    assert.match(text, /批准/);
+    assert.match(text, /拒绝/);
+  } finally {
+    React.useState = originalUseState;
+    React.useEffect = originalUseEffect;
+  }
 });
 
 test('client: the composer dock hides when composer.dockEnabled is false', async () => {
@@ -129,7 +123,7 @@ test('client: the composer dock hides when composer.dockEnabled is false', async
   });
   try {
     const props = { inputActions: { setDraft() {} } };
-    assert.ok(Dock(props), 'visible before the snapshot arrives');
+    assert.equal(Dock(props), null, 'hidden before the first snapshot (no flash)');
     await new Promise((resolve) => setTimeout(resolve, 0));
     assert.equal(Dock(props), null, 'hidden after the snapshot opts out');
   } finally {
@@ -255,7 +249,7 @@ test('client: host mode hides the API fields and disables the aux test button', 
   }
 });
 
-test('client: the dock idles as a floating ball with nothing pending', () => {
+test('client: the dock renders nothing while nothing is pending', () => {
   const { registrations } = mount();
   const Dock = find(registrations, 'conversation.composer.dock').component;
   const originalUseState = React.useState;
@@ -277,90 +271,41 @@ test('client: the dock idles as a floating ball with nothing pending', () => {
   };
   React.useEffect = () => {};
   try {
-    const tree = Dock({ inputActions: { setDraft() {} } });
-    assert.ok(tree, 'renders the ball');
-    const wrap = (tree.children || []).find((child) => child && child.type === 'div');
-    assert.ok(wrap, 'the ball sits in a positioned wrapper');
-    assert.equal(wrap.props.style.position, 'fixed');
-    assert.equal(wrap.props.style.left, 330, 'saved x is used');
-    assert.equal(wrap.props.style.top, 400, 'saved y is used');
-    assert.equal(wrap.props.style.width, 44);
-    assert.equal(wrap.props.style.height, 44);
-    const ball = (wrap.children || []).find((child) => child && child.type === 'button');
-    assert.ok(ball, 'the ball is a button');
-    assert.equal(ball.children[0], 'E');
-    assert.equal(ball.props.style.borderRadius, '50%');
-    assert.equal(typeof ball.props.onPointerDown, 'function', 'the ball can be dragged');
-    const grip = (wrap.children || []).find((child) => child && child.props?.['aria-label'] === '调整悬浮球大小');
-    assert.ok(grip, 'the resize grip renders');
-    assert.equal(typeof grip.props.onPointerDown, 'function', 'the grip starts a resize drag');
+    assert.equal(Dock({ inputActions: { setDraft() {} } }), null, 'no ball, no strip: invisible until approval is needed');
   } finally {
     React.useState = originalUseState;
     React.useEffect = originalUseEffect;
   }
 });
 
-test('client: the dock ball falls back to the right edge, centred, with no saved spot', () => {
+test('client: the dock stays hidden before load and with reminders off', () => {
   const { registrations } = mount();
   const Dock = find(registrations, 'conversation.composer.dock').component;
   const originalUseState = React.useState;
   const originalUseEffect = React.useEffect;
-  const snapshot = {
-    ok: true,
-    proposals: [],
-    reminders: { total: 0, overdueCount: 0, escalated: false },
-    config: { 'composer.dockEnabled': true, 'reminders.enabled': true, 'reminders.dockPollSeconds': 60 },
+  const pending = [{ id: 'prp_1', index: 1, kind: 'skill_delete', risk: 'high', summary: 'x', ageMinutes: 1 }];
+  const run = (snapshot, loaded) => {
+    const states = [true, snapshot, loaded, false, false, null, null, 60, { x: null, y: null, size: 44 }];
+    let hookIdx = 0;
+    React.useState = (initial) => {
+      const value = hookIdx < states.length ? states[hookIdx] : initial;
+      hookIdx += 1;
+      return [value, () => {}];
+    };
+    React.useEffect = () => {};
+    try {
+      return Dock({ inputActions: { setDraft() {} } });
+    } finally {
+      React.useState = originalUseState;
+      React.useEffect = originalUseEffect;
+    }
   };
-  const states = [true, snapshot, true, false, false, null, null, 60, { x: null, y: null, size: 44 }];
-  let hookIdx = 0;
-  React.useState = (initial) => {
-    const value = hookIdx < states.length ? states[hookIdx] : initial;
-    hookIdx += 1;
-    return [value, () => {}];
-  };
-  React.useEffect = () => {};
-  try {
-    const tree = Dock({ inputActions: { setDraft() {} } });
-    const wrap = (tree.children || []).find((child) => child && child.type === 'div');
-    assert.ok(wrap, 'the ball wrapper renders');
-    assert.equal(wrap.props.style.right, 16, 'default spot hugs the right edge');
-    assert.equal(wrap.props.style.top, '50%', 'default spot is vertically centred');
-    assert.equal(wrap.props.style.bottom, undefined, 'never parked over the submit button');
-  } finally {
-    React.useState = originalUseState;
-    React.useEffect = originalUseEffect;
-  }
-});
-
-test('client: the dock command row offers a ball reset', () => {
-  const { registrations } = mount();
-  const Dock = find(registrations, 'conversation.composer.dock').component;
-  const originalUseState = React.useState;
-  const originalUseEffect = React.useEffect;
-  const snapshot = {
-    ok: true,
-    proposals: [],
-    reminders: { total: 0, overdueCount: 0, escalated: false },
-    config: { 'composer.dockEnabled': true, 'reminders.enabled': true, 'reminders.dockPollSeconds': 60 },
-  };
-  // showCommands open (index 3).
-  const states = [true, snapshot, true, true, false, null, null, 60, { x: 330, y: 400, size: 44 }];
-  let hookIdx = 0;
-  React.useState = (initial) => {
-    const value = hookIdx < states.length ? states[hookIdx] : initial;
-    hookIdx += 1;
-    return [value, () => {}];
-  };
-  React.useEffect = () => {};
-  try {
-    const tree = Dock({ inputActions: { setDraft() {} } });
-    const text = JSON.stringify(tree);
-    assert.match(text, /复位位置/);
-    assert.match(text, /收起/);
-  } finally {
-    React.useState = originalUseState;
-    React.useEffect = originalUseEffect;
-  }
+  const base = { ok: true, proposals: pending, reminders: { total: 1, overdueCount: 0, escalated: false } };
+  assert.equal(run({ ...base, config: { 'composer.dockEnabled': true, 'reminders.enabled': true } }, false), null, 'no flash before first snapshot');
+  assert.equal(run({ ...base, config: { 'composer.dockEnabled': true, 'reminders.enabled': false } }, true), null, 'reminders off never pops up');
+  const shown = run({ ...base, config: { 'composer.dockEnabled': true, 'reminders.enabled': true } }, true);
+  assert.ok(shown, 'pending approval pops the buttons open');
+  assert.match(JSON.stringify(shown), /批准/);
 });
 
 test('client: dock ball geometry helpers clamp, centre and detect drags', () => {

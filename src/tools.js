@@ -514,7 +514,7 @@ export function buildTools({ db, cfg, tokenizer, resolveProject, invalidateSkill
       output: textOutput('Proposal result.'),
       async execute(args, exec) {
         const project = resolveProject(exec);
-        const memory = getMemory(db, args?.id ?? '');
+        const memory = getMemory(db, args?.id ?? '', { projectId: project.projectId });
         if (!memory) return fail(`memory ${args?.id} not found`);
         const mode = args?.mode === 'delete' ? 'delete' : 'archive';
         const created = createProposal(

@@ -335,3 +335,27 @@ test('inject: pinned memories remain injected even when a query matches other me
   assert.match(injection.text, /架构红线约定/);
   db.close();
 });
+
+test('memory: project-scoped id operations cannot reach across projects', () => {
+  const { db, tokenizer, cfg, project } = setup();
+  const other = ensureProject(db, OTHER_ROOT, { now: 2 });
+  const mine = remember(db, tokenizer, cfg, {
+    projectId: project.id, kind: 'fact', title: '本项目事实', body: '只属于 alpha', now: 3,
+  }).memory;
+  assert.equal(getMemory(db, mine.id, { projectId: other.id }), undefined);
+  assert.equal(getMemory(db, mine.id, { projectId: project.id }).id, mine.id);
+  assert.throws(
+    () => updateMemory(db, tokenizer, cfg, { id: mine.id, projectId: other.id, body: '篡改', now: 4 }),
+    /not found/,
+  );
+  assert.throws(
+    () => setMemoryStatus(db, tokenizer, mine.id, 'archived', { projectId: other.id, now: 4 }),
+    /not found/,
+  );
+  assert.equal(purgeMemory(db, mine.id, { projectId: other.id }), null);
+  assert.equal(getMemory(db, mine.id).status, 'active', 'cross-project attempts changed nothing');
+  // Same directory, different spelling: one project, not two.
+  const respelled = ensureProject(db, `${ROOT.replaceAll('\\', '/')}/`, { now: 5 });
+  assert.equal(respelled.id, project.id);
+  db.close();
+});

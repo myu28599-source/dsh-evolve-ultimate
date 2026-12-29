@@ -87,13 +87,21 @@ export const MEMORY_KINDS = new Set([
 ]);
 
 /** Resolve (or create) the project scope for a working directory. */
+const normalizeRoot = (root) =>
+  String(root ?? '').trim().replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+
 export function ensureProject(db, root, { name, now = Date.now() } = {}) {
   const normalized = String(root ?? '').trim();
   if (!normalized) throw new Error('evolve: project root is required');
   const id = `prj_${sha1(normalized).slice(0, 16)}`;
-  const existing = db.get('SELECT * FROM project WHERE id = ?', id);
+  // Same directory spelled differently (case / slashes / trailing slash)
+  // must not split into two projects; reuse the existing row if found.
+  const key = normalizeRoot(normalized);
+  const existing =
+    db.get('SELECT * FROM project WHERE id = ?', id) ??
+    db.all('SELECT * FROM project').find((row) => normalizeRoot(row.root) === key);
   if (existing) {
-    db.run('UPDATE project SET last_seen_at = ? WHERE id = ?', now, id);
+    db.run('UPDATE project SET last_seen_at = ? WHERE id = ?', now, existing.id);
     return { ...existing, last_seen_at: now };
   }
   const label = name || basename(normalized);
@@ -250,8 +258,8 @@ export function remember(db, tokenizer, cfg, input) {
 }
 
 /** Update title/body/tags; the previous revision stays readable and rollback-able. */
-export function updateMemory(db, tokenizer, cfg, { id, title, body, tags, change = 'update', actor = 'model', now = Date.now() }) {
-  const current = db.get('SELECT * FROM memory WHERE id = ?', id);
+export function updateMemory(db, tokenizer, cfg, { id, projectId = null, title, body, tags, change = 'update', actor = 'model', now = Date.now() }) {
+  const current = getMemory(db, id, { projectId });
   if (!current) throw new Error(`evolve: memory ${id} not found`);
   if (current.status === 'tombstone') throw new Error(`evolve: memory ${id} is deleted`);
   const nextTitle = title != null ? String(title).trim() : current.title;
@@ -302,11 +310,11 @@ export function updateMemory(db, tokenizer, cfg, { id, title, body, tags, change
 }
 
 /** Lifecycle transition with an explicit, auditable reason. */
-export function setMemoryStatus(db, tokenizer, id, status, { reason = null, now = Date.now() } = {}) {
+export function setMemoryStatus(db, tokenizer, id, status, { reason = null, now = Date.now(), projectId = null } = {}) {
   if (!['active', 'stale', 'archived', 'tombstone'].includes(status)) {
     throw new Error(`evolve: unknown memory status ${status}`);
   }
-  const row = db.get('SELECT * FROM memory WHERE id = ?', id);
+  const row = getMemory(db, id, { projectId });
   if (!row) throw new Error(`evolve: memory ${id} not found`);
   db.tx((h) => {
     h.run(
@@ -327,15 +335,15 @@ export function setMemoryStatus(db, tokenizer, id, status, { reason = null, now 
 }
 
 /** Restore a previous revision (used by rollback and by conflict resolution). */
-export function restoreRevision(db, tokenizer, { id, version, now = Date.now(), actor = 'system' }) {
+export function restoreRevision(db, tokenizer, { id, version, now = Date.now(), actor = 'system', projectId = null }) {
+  const current = getMemory(db, id, { projectId });
+  if (!current) throw new Error(`evolve: memory ${id} not found`);
   const rev = db.get('SELECT * FROM memory_rev WHERE memory_id = ? AND version = ?', id, version);
   if (!rev) throw new Error(`evolve: revision ${id}@${version} not found`);
-  const current = db.get('SELECT * FROM memory WHERE id = ?', id);
-  if (!current) throw new Error(`evolve: memory ${id} not found`);
   const nextVersion = Number(current.version) + 1;
   db.tx((h) => {
     h.run(
-      'UPDATE memory SET title = ?, body = ?, tags = ?, version = ?, status = ?, updated_at = ?, deleted_at = NULL, norm_key = ? WHERE id = ?',
+      'UPDATE memory SET title = ?, body = ?, tags = ?, version = ?, status = ?, updated_at = ?, deleted_at = NULL, deleted_reason = NULL, norm_key = ? WHERE id = ?',
       rev.title,
       rev.body,
       rev.tags,
@@ -364,8 +372,8 @@ export function restoreRevision(db, tokenizer, { id, version, now = Date.now(), 
 }
 
 /** Physical delete. Only reachable through an explicitly confirmed purge. */
-export function purgeMemory(db, id) {
-  const row = db.get('SELECT * FROM memory WHERE id = ?', id);
+export function purgeMemory(db, id, { projectId = null } = {}) {
+  const row = getMemory(db, id, { projectId });
   if (!row) return null;
   db.tx((h) => {
     unindexMemory(h, id);
@@ -374,8 +382,17 @@ export function purgeMemory(db, id) {
   return row;
 }
 
-export function getMemory(db, id) {
-  return db.get('SELECT * FROM memory WHERE id = ?', id);
+/**
+ * Fetch one memory. When projectId is given, a row from another project
+ * reads as not-found: model/proposal paths must never reach across the
+ * project boundary by guessing an id. User-facing panel/command paths
+ * omit projectId on purpose (the user owns every project).
+ */
+export function getMemory(db, id, { projectId = null } = {}) {
+  const row = db.get('SELECT * FROM memory WHERE id = ?', id);
+  if (!row) return row;
+  if (projectId != null && row.project_id !== projectId) return undefined;
+  return row;
 }
 
 export function listMemories(db, projectId, { status = ['active', 'stale'], limit = 50, kind = null } = {}) {
@@ -392,7 +409,10 @@ export function listMemories(db, projectId, { status = ['active', 'stale'], limi
 }
 
 /** Contradiction is recorded as a link; nothing is overwritten. */
-export function markConflict(db, fromId, toId, { weight = 1, actor = 'patrol', now = Date.now() } = {}) {
+export function markConflict(db, fromId, toId, { weight = 1, actor = 'patrol', now = Date.now(), projectId = null } = {}) {
+  if (projectId != null && (!getMemory(db, fromId, { projectId }) || !getMemory(db, toId, { projectId }))) {
+    throw new Error('evolve: conflict link crosses the project boundary');
+  }
   db.run(
     `INSERT INTO memory_link(from_id, to_id, rel, weight, created_at, created_by)
      VALUES (?,?,?,?,?,?)
@@ -413,7 +433,10 @@ export function markConflict(db, fromId, toId, { weight = 1, actor = 'patrol', n
   );
 }
 
-export function linkMemories(db, fromId, toId, rel = 'relates', { weight = 1, actor = 'patrol', now = Date.now() } = {}) {
+export function linkMemories(db, fromId, toId, rel = 'relates', { weight = 1, actor = 'patrol', now = Date.now(), projectId = null } = {}) {
+  if (projectId != null && (!getMemory(db, fromId, { projectId }) || !getMemory(db, toId, { projectId }))) {
+    throw new Error('evolve: memory link crosses the project boundary');
+  }
   db.run(
     `INSERT INTO memory_link(from_id, to_id, rel, weight, created_at, created_by)
      VALUES (?,?,?,?,?,?)
@@ -478,9 +501,9 @@ export function memoryStats(db, projectId = null) {
   };
 }
 
-export function pinMemory(db, id, pinned, { now = Date.now() } = {}) {
-  const row = getMemory(db, id);
-  if (!row) return null;
+export function pinMemory(db, id, pinned, { now = Date.now(), projectId = null } = {}) {
+  const row = getMemory(db, id, { projectId });
+  if (!row || row.status === 'tombstone') return null;
   db.run('UPDATE memory SET pinned = ?, updated_at = ? WHERE id = ?', pinned ? 1 : 0, now, row.id);
   return getMemory(db, row.id);
 }

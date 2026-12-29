@@ -35,8 +35,12 @@ test('gate: risk tiers map to the configured approval path', () => {
   assert.equal(approvalPath(loose, 'medium'), 'ask');
   const none = makeConfig({ approval: { mode: 'none' } });
   assert.equal(approvalPath(none, 'low'), 'auto');
-  assert.equal(approvalPath(none, 'medium'), 'auto');
+  // mode:none must not swallow the medium confirm (stage-2 root-cause fix).
+  assert.equal(approvalPath(none, 'medium'), 'ask');
   assert.equal(approvalPath(none, 'high'), 'ask');
+  const noneLoose = makeConfig({ approval: { mode: 'none', mediumRequiresConfirm: false } });
+  assert.equal(approvalPath(noneLoose, 'medium'), 'auto');
+  assert.equal(approvalPath(noneLoose, 'high'), 'ask', 'high risk is never auto');
 });
 
 test('gate: blocked payload never reaches the database', () => {
