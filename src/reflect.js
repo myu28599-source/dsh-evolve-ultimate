@@ -97,10 +97,10 @@ function hasOpenProposal(db, kind, needle) {
   return Boolean(
     db.get(
       `SELECT id FROM proposal
-        WHERE kind = ? AND status IN ('pending','approved','applied') AND payload_json LIKE ? ESCAPE '\\'
+        WHERE kind = ? AND status IN ('pending','approved') AND payload_json LIKE ? ESCAPE '\\'
         LIMIT 1`,
       kind,
-      `%${escapeLike(needle)}%`,
+      `%"${escapeLike(needle)}"%`,
     ),
   );
 }
@@ -436,6 +436,22 @@ export function reflectSession({ db, cfg, tokenizer, now = Date.now() }, { sessi
  * skill drafts. Falls back cleanly to deterministic templates when aux is
  * unavailable, rate-limited, or returns unparsable output.
  */
+const AUX_TIMEOUT_MS = 20_000;
+/** Aux model is an enhancement, never a dependency: throw/timeout -> null. */
+async function auxCall(fn, arg) {
+  try {
+    return await Promise.race([
+      Promise.resolve().then(() => fn(arg)),
+      new Promise((resolve) => {
+        const timer = setTimeout(() => resolve(null), AUX_TIMEOUT_MS);
+        if (typeof timer.unref === 'function') timer.unref();
+      }),
+    ]);
+  } catch {
+    return null;
+  }
+}
+
 export async function reflectSessionWithAux({ db, cfg, tokenizer, aux = null, now = Date.now() }, { sessionId, turns, invalidate = null } = {}) {
   const log = db.get('SELECT * FROM reflect_log WHERE session_id = ?', sessionId);
   if (!log) return { ok: true, skipped: true, reason: 'unknown-session' };
@@ -450,7 +466,7 @@ export async function reflectSessionWithAux({ db, cfg, tokenizer, aux = null, no
       const errors = hotSignals(db, { projectId, kind: 'error', minCount: 3, limit: 10 });
       for (const signal of errors) {
         const sample = String(signal.sample ?? signal.norm_key);
-        const res = await aux.summarizePitfall({ sample, count: Number(signal.count) });
+        const res = await auxCall(aux.summarizePitfall, { sample, count: Number(signal.count) });
         if (res?.ok && res.pitfall) overrides.pitfalls.set(signal.norm_key, res.pitfall);
       }
     }
@@ -463,7 +479,7 @@ export async function reflectSessionWithAux({ db, cfg, tokenizer, aux = null, no
       });
       for (const signal of demands) {
         const sample = String(signal.sample ?? signal.norm_key);
-        const res = await aux.draftSkill({ sample, count: Number(signal.count) });
+        const res = await auxCall(aux.draftSkill, { sample, count: Number(signal.count) });
         if (res?.ok && res.draft) overrides.skills.set(signal.norm_key, res.draft);
       }
       const patterns = mineTrajectoryPatterns(db, {
@@ -472,7 +488,7 @@ export async function reflectSessionWithAux({ db, cfg, tokenizer, aux = null, no
         limit: 4,
       });
       for (const pattern of patterns) {
-        const res = await aux.draftSkill({
+        const res = await auxCall(aux.draftSkill, {
           sample: pattern.samplePrompt,
           count: pattern.count,
           steps: pattern.steps,
@@ -643,7 +659,7 @@ export function createHandlers({ db, cfg, tokenizer, clock = () => Date.now(), a
       const now = context?.now ?? clock();
       const sample = String(task.payload?.sample ?? task.target ?? '');
       const auxRes = aux?.available && typeof aux.draftSkill === 'function'
-        ? await aux.draftSkill({ sample, count: task.payload?.count ?? null })
+        ? await auxCall(aux.draftSkill, { sample, count: task.payload?.count ?? null })
         : null;
       const draft = skillDraft(sample, auxRes?.ok ? auxRes.draft : null);
       const existing = getSkill(db, draft.name);

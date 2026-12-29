@@ -63,10 +63,10 @@ function hasOpenProposal(db, kind, needle) {
   return Boolean(
     db.get(
       `SELECT id FROM proposal
-        WHERE kind = ? AND status IN ('pending','approved','applied') AND payload_json LIKE ?
+        WHERE kind = ? AND status IN ('pending','approved') AND payload_json LIKE ?
         LIMIT 1`,
       kind,
-      `%${needle}%`,
+      `%"${String(needle).replace(/[%_\\]/g, '\\$&')}"%`,
     ),
   );
 }

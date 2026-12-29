@@ -359,3 +359,19 @@ test('memory: project-scoped id operations cannot reach across projects', () => 
   assert.equal(respelled.id, project.id);
   db.close();
 });
+
+test('memory: lifecycle never demotes preferences and freezes pinned heat', () => {
+  const { db, tokenizer, cfg, project } = setup();
+  const pref = remember(db, tokenizer, cfg, {
+    projectId: project.id, kind: 'preference', title: '回复偏好', body: '先给结论', now: 1,
+  }).memory;
+  const pinned = remember(db, tokenizer, cfg, {
+    projectId: project.id, kind: 'fact', title: '固定事实', body: '热度不衰减', pinned: true, now: 1,
+  }).memory;
+  db.run('UPDATE memory SET heat = 0.9 WHERE id IN (?, ?)', pref.id, pinned.id);
+  const later = 1 + 200 * 86_400_000;
+  lifecyclePass(db, cfg, { projectId: project.id, now: later });
+  assert.equal(getMemory(db, pref.id).status, 'active', 'preference survives 200 idle days');
+  assert.equal(Number(getMemory(db, pinned.id).heat), 0.9, 'pinned heat is frozen');
+  db.close();
+});

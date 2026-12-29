@@ -458,20 +458,26 @@ export function lifecyclePass(db, cfg, { projectId = null, now = Date.now(), lim
   const staleMs = cfg.memory.staleAfterDays * 86_400_000;
   const archiveMs = cfg.memory.archiveAfterDays * 86_400_000;
   const halfLife = Math.max(1, cfg.memory.decayHalfLifeDays) * 86_400_000;
+  // Oldest first: without ORDER BY the LIMIT window can starve the same
+  // rows forever while newer rows keep being re-scanned.
   const rows = projectId
-    ? db.all('SELECT * FROM memory WHERE project_id = ? AND status IN (\'active\',\'stale\') LIMIT ?', projectId, limit)
-    : db.all('SELECT * FROM memory WHERE status IN (\'active\',\'stale\') LIMIT ?', limit);
+    ? db.all('SELECT * FROM memory WHERE project_id = ? AND status IN (\'active\',\'stale\') ORDER BY updated_at ASC LIMIT ?', projectId, limit)
+    : db.all('SELECT * FROM memory WHERE status IN (\'active\',\'stale\') ORDER BY updated_at ASC LIMIT ?', limit);
 
   const report = { decayed: 0, staled: 0, archived: 0 };
   for (const row of rows) {
     const anchor = Number(row.last_hit_at) || Number(row.updated_at) || Number(row.created_at);
     const age = Math.max(0, now - anchor);
-    const decayed = Number(row.heat) * Math.pow(0.5, age / halfLife);
-    if (Math.abs(decayed - Number(row.heat)) > 0.001) {
-      db.run('UPDATE memory SET heat = ? WHERE id = ?', decayed, row.id);
-      report.decayed += 1;
+    if (!row.pinned) {
+      const decayed = Number(row.heat) * Math.pow(0.5, age / halfLife);
+      if (Math.abs(decayed - Number(row.heat)) > 0.001) {
+        db.run('UPDATE memory SET heat = ? WHERE id = ?', decayed, row.id);
+        report.decayed += 1;
+      }
     }
-    if (row.pinned) continue;
+    // Pinned rows and standing preferences never age out automatically;
+    // only an explicit user/proposal action retires them.
+    if (row.pinned || row.kind === 'preference') continue;
     if (row.status === 'active' && age > staleMs) {
       db.run('UPDATE memory SET status = \'stale\' WHERE id = ?', row.id);
       report.staled += 1;
