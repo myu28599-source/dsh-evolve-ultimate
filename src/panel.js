@@ -449,6 +449,48 @@ export function runPanelAction({ db, cfg, engine, tokenizer, clock = () => Date.
       engine?.bumpWrite?.();
       return { ok: true, state: panelState({ db, cfg, engine, clock, env, home }) };
     }
+    if (action === 'delete-skill') {
+      const name = String(input.name ?? '');
+      if (!name) return { ok: false, error: '缺少技能名' };
+      const skill = getSkill(db, name);
+      if (!skill) return { ok: false, error: '技能不存在' };
+      if (skill.status !== 'active') return { ok: false, error: '技能已归档，不能重复删除' };
+      if (skill.pinned && cfg.skills?.pinProtection !== false) {
+        return { ok: false, error: '已固定技能受保护，请先取消固定' };
+      }
+      const created = createProposal(
+        db,
+        cfg,
+        {
+          kind: 'skill_delete',
+          projectId: skill.project_id,
+          origin: 'panel',
+          confidence: 1,
+          payload: { name: skill.name, reason: 'settings page: delete skill' },
+          now,
+        },
+        deps,
+      );
+      if (!created.ok) {
+        return { ok: false, error: `删除被拦截：${(created.reasons ?? []).map((hit) => hit.id ?? hit).join(', ') || '未知原因'}` };
+      }
+      if (created.path !== 'ask') {
+        return { ok: false, error: '高风险删除未进入人工确认，已拒绝执行' };
+      }
+      const approved = approveProposal(
+        db,
+        cfg,
+        created.proposal.id,
+        { actor: 'user', note: 'settings page: delete skill', now },
+        deps,
+      );
+      return {
+        ok: true,
+        state: panelState({ db, cfg, engine, clock, env, home }),
+        proposalId: created.proposal.id,
+        applied: approved?.applied ?? null,
+      };
+    }
     if (action === 'delete-memory') {
       if (cfg.security?.physicalDelete !== 'explicit') {
         return { ok: false, error: '物理删除未启用：需要 security.physicalDelete = explicit' };

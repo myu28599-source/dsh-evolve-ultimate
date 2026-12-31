@@ -443,6 +443,36 @@ test('panel: search-memories, pin/unpin, restore-memory, get-skill and audit wor
   engine.db.close();
 });
 
+test('panel: delete-skill archives via high-risk proposal, keeps audit and respects pin protection', () => {
+  const { engine } = makeEngine();
+  saveSkill(engine.db, engine.cfg, { name: 'demo-skill', description: 'd', content: '# v1', actor: 'user', now: 100 });
+  const options = {
+    db: engine.db,
+    cfg: engine.cfg,
+    engine,
+    tokenizer: engine.tokenizer,
+    clock: () => 1_700_000_500_000,
+  };
+  runPanelAction({ ...options, body: { action: 'pin-skill', name: 'demo-skill' } });
+  const pinned = runPanelAction({ ...options, body: { action: 'delete-skill', name: 'demo-skill' } });
+  assert.equal(pinned.ok, false);
+  assert.match(pinned.error, /固定/);
+  runPanelAction({ ...options, body: { action: 'unpin-skill', name: 'demo-skill' } });
+
+  const done = runPanelAction({ ...options, body: { action: 'delete-skill', name: 'demo-skill' } });
+  assert.equal(done.ok, true);
+  assert.equal(done.state.skills.length, 0);
+  const proposal = engine.db.get("SELECT id, kind, risk, status FROM proposal WHERE kind = 'skill_delete'");
+  assert.equal(proposal.risk, 'high');
+  assert.equal(proposal.status, 'applied');
+  assert.equal(engine.db.get("SELECT status FROM skill WHERE name = 'demo-skill'").status, 'archived');
+
+  const rollback = runPanelAction({ ...options, body: { action: 'rollback-proposal', id: proposal.id } });
+  assert.equal(rollback.ok, true);
+  assert.equal(engine.db.get("SELECT status FROM skill WHERE name = 'demo-skill'").status, 'active');
+  engine.db.close();
+});
+
 test('panel: delete-memory accepts trimmed lowercase delete and purge-archived-memories clears only archived rows', () => {
   const { engine } = makeEngine();
   const project = seed(engine);

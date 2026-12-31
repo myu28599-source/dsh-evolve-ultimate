@@ -12,8 +12,8 @@
 
 **长期记忆 · 技能自沉淀 · 轨迹统计 · 分级审批 · 全程审计 · 随时回滚（v2.3.0）**
 
-> **当前版本 `2.3.0`** · 兼容 `>= 0.2.1-rc.2 < 0.5.0`（DSH `0.2.2-rc.5` 与 `0.4.0-rc.2` 真机验证）；包含 v2.1.0（宿主主题、精读模型三档、手机端适配、悬浮球）、v2.2.0（极简 3-Tab UI、自治档位一键切换、归档记忆单删/批量清空、偏好自动沉淀与精简注入、热重载 404 修复、原生技能折叠区）以及 v2.3.0（适配 DSH 0.4.x 兼容声明、分级审批与质量闸门、项目级记忆隔离、弹窗审批 dock、精读模型故障回退、生命周期偏好与 pinned 保护、精确提案去重）。
-> **245 项测试**：245 通过 / 0 失败（可选 `@node-rs/jieba` 未安装时跳过 1 项 jieba 专项测试）。
+> **当前版本 `2.3.0`** · 兼容 `>= 0.2.1-rc.2 < 0.5.0`（DSH `0.2.2-rc.5` 与 `0.4.0-rc.2` 真机验证）；包含 v2.1.0（宿主主题、精读模型三档、手机端适配、悬浮球）、v2.2.0（极简 3-Tab UI、自治档位一键切换、归档记忆单删/批量清空、偏好自动沉淀与精简注入、热重载 404 修复、原生技能折叠区）以及 v2.3.0（适配 DSH 0.4.x 兼容声明、技能卡删除按钮走高危提案+审计+可回滚、终端命令安装推荐、分级审批与质量闸门、项目级记忆隔离、弹窗审批 dock、精读模型故障回退、生命周期偏好与 pinned 保护、精确提案去重）。
+> **246 项测试**：246 通过 / 0 失败（可选 `@node-rs/jieba` 未安装时跳过 1 项 jieba 专项测试）。
 
 📖 **[完整设计说明](docs/ARCHITECTURE.md)** —— 数据模型 / 事件钩子 / 配置全表 / 失败降级 / 实现状态。
 🧪 **[实效实测](docs/EFFICACY.md)** —— 不用测试桩直驱真实引擎：改述查询 12/12 top1、注入预算、自动沉淀/回滚全链路、生产库证据（脱敏）。
@@ -57,15 +57,35 @@
 
 ⚠️ 这不等于「记忆写不进去」：`evolve_remember` 是**直接落库的记忆写入**（先过威胁扫描），不进提案队列；提案闸门管的是技能与既有记忆的变更。
 
-## ⚡ 三条命令上手
+## 📦 安装方式
+
+### 方式一：本机终端命令安装（推荐，DSH 0.4.x）
+
+先退出正在运行的 DSH，再用 DSH 自带 CLI 一行安装。`dsh plugin` 会自动把包写进 profile 的 `dsh.profile.bundles` 并挂载，**不需要手改 `cordis.patch.yml`**：
+
+```powershell
+# Windows PowerShell：把 <DSH安装目录> 换成实际路径（例如 E:\DeepSeek harness\DSH desk）
+& "<DSH安装目录>\resources\runtime\cli\bin\dsh.cmd" plugin --profile desktop add -w "github:myu28599-source/dsh-evolve-ultimate#v2.3.0"
+```
+
+```bash
+# macOS / Linux（dsh 已在 PATH 中时）
+dsh plugin --profile desktop add -w "github:myu28599-source/dsh-evolve-ultimate#v2.3.0"
+```
+
+装完重启 DSH，在 **设置 → Evolve** 打开面板即可；默认配置可用，`cordis.patch.yml` 里的键都是可选项。去掉 `#v2.3.0` 会跟随 `main` 分支最新版，用其他 profile 时把 `--profile desktop` 换成对应名字。若终端开了代理导致拉取失败，先清掉 `HTTP_PROXY` / `HTTPS_PROXY` 再重试。
+
+> DSH 0.2.x 的 `dsh plugin add` 不会自动写 `bundles`，旧版或本地目录安装请走方式二。
+
+### 方式二：克隆源码 + GUI 添加（兼容旧版 / 本地开发）
 
 ```powershell
 git clone https://github.com/myu28599-source/dsh-evolve-ultimate.git
 cd dsh-evolve-ultimate
-npm test        # 245 项测试；install 只需要可选依赖 @node-rs/jieba
+npm test        # 246 项测试；install 只需要可选依赖 @node-rs/jieba
 ```
 
-> 上面三条**不需要模型凭据、不需要联网**。然后在 DSH：**Plugins → Add plugin → 选择 `dsh-evolve-ultimate` 目录**，重启一次 DSH 即可；默认配置可用，`cordis.patch.yml` 里的键都是可选项。
+> 上面三条**不需要模型凭据、不需要联网**。然后在 DSH：**Plugins → Add plugin → 选择 `dsh-evolve-ultimate` 目录**，重启一次 DSH 即可。
 
 | 你说 | 背后发生什么（真实工具链） |
 |---|---|
@@ -100,7 +120,7 @@ npm test        # 245 项测试；install 只需要可选依赖 @node-rs/jieba
 - **🚦 分级门禁**——控制面引用 / 指令劫持 / 凭据泄漏 / 内联远程执行，写入前扫描命中即拦；高危变更永远人工确认。
 - **⏰ 双保险兜底**——会话结束立即复盘；另有独立的 45 分钟低频调度器扫未复盘会话（支持从 `sessionQuery` 回填历史轨迹）、积压提案、记忆衰减、技能体检，队列落盘、幂等、可暂停。
 - **🖥️ 图形面板**——**设置 → Evolve** 一块面板管完队列、技能、记忆、同步冲突、审计日志、参数；保存写回 `cordis.patch.yml` 并自动重启一次。
-- **📊 可复现验证**——245 项测试（`npm test`）+ 真实 Electron 宿主运行时的安装产物链路（`spike/verify-installed-host.mjs`）。
+- **📊 可复现验证**——246 项测试（`npm test`）+ 真实 Electron 宿主运行时的安装产物链路（`spike/verify-installed-host.mjs`）。
 
 ## 🩺 技能审计、硬退役与会话页待批收件箱（v0.4.0 新增）
 

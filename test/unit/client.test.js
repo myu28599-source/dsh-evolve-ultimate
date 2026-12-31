@@ -477,6 +477,7 @@ test('client: full panel renders audit log, expanded skill, expanded memory and 
     assert.match(skillsText, /# Demo v1/);
     assert.match(skillsText, /aria-expanded":false/);
     assert.match(skillsText, /展开（0）/);
+    assert.match(skillsText, /"children":\["删除"\]/);
 
     const advancedText = renderTab('advanced');
     assert.match(advancedText, /memory\.pinned/);

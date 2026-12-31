@@ -637,6 +637,8 @@ window.__ModuleLoader__.load({
       const [skillDetail, setSkillDetail] = React.useState(null);
       const [targetVersion, setTargetVersion] = React.useState('');
       const [showNative, setShowNative] = React.useState(false);
+      const [pendingDeleteSkill, setPendingDeleteSkill] = React.useState(null);
+      const dangerBtn = { ...BTN(), borderColor: T.errorBorder, color: T.error, background: T.errorBg };
 
       const inspectSkill = (name, version) => {
         if (expandedSkill === name && version == null) {
@@ -689,6 +691,20 @@ window.__ModuleLoader__.load({
                     row.version > 1
                       ? h('button', { type: 'button', style: { ...BTN(), borderColor: T.accent, color: T.accentSoft }, disabled: busy, onClick: () => act({ action: 'rollback-skill', name: row.name, version: row.version - 1 }) }, `回滚到 v${row.version - 1}`)
                       : null,
+                    h(
+                      'button',
+                      {
+                        type: 'button',
+                        style: dangerBtn,
+                        disabled: busy || row.pinned,
+                        title: row.pinned ? '已固定技能受保护，请先取消固定' : '归档该技能并留审计，可回滚',
+                        onClick: () => {
+                          setExpandedSkill(null);
+                          setPendingDeleteSkill(row.name);
+                        },
+                      },
+                      '删除',
+                    ),
                   ),
                 ),
                 isExpanded
@@ -770,6 +786,24 @@ window.__ModuleLoader__.load({
                         skillDetail.content || '(空)',
                       ),
                       h('button', { type: 'button', style: { ...BTN_PRIMARY(), width: '100%' }, onClick: () => inspectSkill(row.name) }, '收起详情'),
+                    )
+                  : null,
+                pendingDeleteSkill === row.name
+                  ? h(
+                      'div',
+                      { style: { display: 'flex', alignItems: 'center', gap: 8, marginTop: 8, padding: 8, borderRadius: 8, border: `1px solid ${T.errorBorder}`, background: T.errorBg } },
+                      h('span', { style: { color: T.error, fontSize: 11, flex: 1 } }, `将删除技能「${row.name}」（归档 + 审计留痕，可回滚）。确认删除？`),
+                      h('button', { type: 'button', style: BTN(), disabled: busy, onClick: () => setPendingDeleteSkill(null) }, '取消'),
+                      h(
+                        'button',
+                        {
+                          type: 'button',
+                          style: dangerBtn,
+                          disabled: busy,
+                          onClick: () => act({ action: 'delete-skill', name: row.name }).then(() => setPendingDeleteSkill(null)),
+                        },
+                        '确认删除',
+                      ),
                     )
                   : null,
               );
