@@ -4,7 +4,7 @@
 
 ## Install
 - git clone https://github.com/myu28599-source/dsh-evolve-ultimate.git, then in DSH: Plugins -> Add plugin -> select the directory, restart DSH (per README).
-- Requires Node >= 24.9.0 and DSH >= 0.2.1-rc.2 < 0.3.0. Version: 2.0.0, License: MIT.
+- Requires Node >= 24.9.0 and DSH >= 0.2.1-rc.2 < 0.5.0. Version: 2.3.0, License: MIT.
 
 ## Use when
 - DSH forgets facts, decisions, or lessons from previous sessions and you want them recalled at the start of a new session.
@@ -17,4 +17,4 @@
 
 ## Links
 - Repository: https://github.com/myu28599-source/dsh-evolve-ultimate
-- Version: 2.0.0, License: MIT
+- Version: 2.3.0, License: MIT

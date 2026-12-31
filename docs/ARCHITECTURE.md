@@ -719,7 +719,7 @@ COMMIT
 1. 全部允许修改与再分发（MIT / Apache-2.0），但本项目**一行代码都不复制**，只借鉴机制 → 不构成衍生作品。
 2. 版本锚点写进 `docs/REFERENCES.md`（包名 + 版本 + 来源 URL + 抓取日期 2026-11-27），避免同名衍生项目混淆。
 3. 若以后确需阅读某仓库源码（例如想复用其分词策略），先记录该仓库 commit SHA 与 LICENSE 快照再读；Apache-2.0 的仓库还需保留 NOTICE。
-4. 本项目自身 `license: MIT`，`engines.dsh: ">=0.2.1-rc.2 <0.3.0"`，`@deepseek-ai/schemastery ~3.18.4`（与 profile 内 3.18.5 兼容）。
+4. 本项目自身 `license: MIT`，`engines.dsh: ">=0.2.1-rc.2 <0.5.0"`（DSH 0.2.2-rc.5 与 0.4.0-rc.2 真机验证），`@deepseek-ai/schemastery ~3.18.4`（与 profile 内 3.18.5 兼容）。
 
 ---
 

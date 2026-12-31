@@ -8,13 +8,13 @@
 
 ### Give your Agent a memory of the road it walked — and skills it grew itself
 
-![DSH](https://img.shields.io/badge/DSH-0.2.2--rc.5%20verified-4E9BF1) ![Tests](https://img.shields.io/badge/tests-246%20suite-brightgreen) ![Node](https://img.shields.io/badge/node-%3E%3D24.9-brightgreen) ![License](https://img.shields.io/badge/license-MIT-yellow.svg) ![Telemetry](https://img.shields.io/badge/telemetry-none-blue)
+![DSH](https://img.shields.io/badge/DSH-0.4.0--rc.2%20verified-4E9BF1) ![Tests](https://img.shields.io/badge/tests-245%20pass-brightgreen) ![Node](https://img.shields.io/badge/node-%3E%3D24.9-brightgreen) ![License](https://img.shields.io/badge/license-MIT-yellow.svg) ![Telemetry](https://img.shields.io/badge/telemetry-none-blue)
 
-**Persistent memory · Trajectory-driven skills · Tiered approval · Full audit · Instant rollback (v2.2.0)**
+**Persistent memory · Trajectory-driven skills · Tiered approval · Full audit · Instant rollback (v2.3.0)**
 
-> **Current version `2.2.0`** · compatible with `>= 0.2.1-rc.2 < 0.3.0`. Includes v2.1.0 (host-theme settings, 3 aux model modes, mobile layout, draggable dock ball) and v2.2.0 (3-tab UI, one-click autonomy bar, archived memory single/batch purge, autonomous preference evolution within lean injection budget, hot-reload HTTP 404 fix, collapsible DSH native skills, tightened question/test preference filtering).
+> **Current version `2.3.0`** · compatible with `>= 0.2.1-rc.2 < 0.5.0` (verified on DSH `0.2.2-rc.5` and `0.4.0-rc.2`). Includes v2.1.0 (host-theme settings, 3 aux model modes, mobile layout, draggable dock ball), v2.2.0 (3-tab UI, one-click autonomy bar, archived memory single/batch purge, autonomous preference evolution within lean injection budget, hot-reload HTTP 404 fix, collapsible DSH native skills), and v2.3.0 (DSH 0.4.x compatibility, approval tiering and quality gates, project-scoped memory ops, popup-only approval dock, aux fail-safe fallback, lifecycle preference/pinned protection, exact proposal dedupe).
 > **Agnes direct by default.** Distillation and rerank samples go to `https://apihub.agnes-ai.com/v1` (model `agnes-3.0-flash`) once you enter an Agnes API key in the settings page; with no key configured nothing is sent anywhere and reranking falls back to deterministic RRF. Switch to host mode (`auxModel.mode: 'host'`) for zero outbound (the host's current main model), or to custom mode for an endpoint of your own — these are the only outbound paths (`src/aux-openai.js`).
-> **246-test suite**: 245 pass / 0 fail / 1 skipped (optional `@node-rs/jieba` test).
+> **245-test suite**: 245 pass / 0 fail (1 optional `@node-rs/jieba` test skipped when jieba is absent).
 
 📖 **[Full design note](docs/ARCHITECTURE.md)** — data model, event hooks, configuration table, degradation matrix and implementation status.
 🧪 **[Efficacy test](docs/EFFICACY.md)** — real-engine test, no stubs: paraphrased queries 12/12 top-1, injection budget, auto-deposition/rollback end to end, production-DB evidence (sanitized).
@@ -62,7 +62,7 @@ In one sentence: dsh-evolve-ultimate is a DSH (DeepSeek Harness) plugin for DSH 
 ```bash
 git clone https://github.com/myu28599-source/dsh-evolve-ultimate.git
 cd dsh-evolve-ultimate
-npm test        # 239-test suite; npm install only needs optional @node-rs/jieba
+npm test        # 245-test suite; npm install only needs optional @node-rs/jieba
 ```
 
 > No model credentials and no network needed for these commands. Then in DSH: **Plugins → Add plugin → select the `dsh-evolve-ultimate` directory**, restart once. Defaults work; every key in `cordis.patch.yml` is optional.
@@ -92,7 +92,7 @@ npm test        # 239-test suite; npm install only needs optional @node-rs/jieba
 - **🚦 Tiered gates** — control-plane references, prompt hijacking, credential leakage and inline remote execution are scanned before writes; high-risk changes always ask.
 - **⏰ Two safety nets** — session-end reflection plus a 45-minute scheduler with a persistent, idempotent, pausable queue.
 - **🖥️ One graphical panel** — Settings → Evolve handles queue, skills, memories, sync conflicts, audit logs and parameters; saving writes back to `cordis.patch.yml` and restarts once.
-- **📊 Reproducible** — 239-test suite plus an end-to-end check against installed artifacts in a real Electron host (`spike/verify-installed-host.mjs`).
+- **📊 Reproducible** — 245-test suite plus an end-to-end check against installed artifacts in a real Electron host (`spike/verify-installed-host.mjs`).
 
 ## 🩺 Skill audit, hard retirement and the conversation approval inbox (new in v0.4.0)
 

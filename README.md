@@ -8,12 +8,12 @@
 
 ### 让 Agent 记住走过的路，也长出自己的技能
 
-![DSH](https://img.shields.io/badge/DSH-0.2.2--rc.5%20verified-4E9BF1) ![Tests](https://img.shields.io/badge/tests-246%20suite-brightgreen) ![Node](https://img.shields.io/badge/node-%3E%3D24.9-brightgreen) ![License](https://img.shields.io/badge/license-MIT-yellow.svg) ![Telemetry](https://img.shields.io/badge/telemetry-none-blue)
+![DSH](https://img.shields.io/badge/DSH-0.4.0--rc.2%20verified-4E9BF1) ![Tests](https://img.shields.io/badge/tests-245%20pass-brightgreen) ![Node](https://img.shields.io/badge/node-%3E%3D24.9-brightgreen) ![License](https://img.shields.io/badge/license-MIT-yellow.svg) ![Telemetry](https://img.shields.io/badge/telemetry-none-blue)
 
-**长期记忆 · 技能自沉淀 · 轨迹统计 · 分级审批 · 全程审计 · 随时回滚（v2.2.0）**
+**长期记忆 · 技能自沉淀 · 轨迹统计 · 分级审批 · 全程审计 · 随时回滚（v2.3.0）**
 
-> **当前版本 `2.2.0`** · 兼容 `>= 0.2.1-rc.2 < 0.3.0`。包含 v2.1.0（宿主主题、精读模型三档、手机端适配、悬浮球）及 v2.2.0（极简 3-Tab UI、自治档位一键切换、归档记忆单删/批量清空、偏好自动沉淀与精简注入、热重载 404 修复、原生技能折叠区、纯问句偏好误判修复）。
-> **246 项测试**：245 通过 / 0 失败 / 1 跳过（未安装可选 `@node-rs/jieba` 时跳过 1 项 jieba 专项测试）。
+> **当前版本 `2.3.0`** · 兼容 `>= 0.2.1-rc.2 < 0.5.0`（DSH `0.2.2-rc.5` 与 `0.4.0-rc.2` 真机验证）；包含 v2.1.0（宿主主题、精读模型三档、手机端适配、悬浮球）、v2.2.0（极简 3-Tab UI、自治档位一键切换、归档记忆单删/批量清空、偏好自动沉淀与精简注入、热重载 404 修复、原生技能折叠区）以及 v2.3.0（适配 DSH 0.4.x 兼容声明、分级审批与质量闸门、项目级记忆隔离、弹窗审批 dock、精读模型故障回退、生命周期偏好与 pinned 保护、精确提案去重）。
+> **245 项测试**：245 通过 / 0 失败（可选 `@node-rs/jieba` 未安装时跳过 1 项 jieba 专项测试）。
 
 📖 **[完整设计说明](docs/ARCHITECTURE.md)** —— 数据模型 / 事件钩子 / 配置全表 / 失败降级 / 实现状态。
 🧪 **[实效实测](docs/EFFICACY.md)** —— 不用测试桩直驱真实引擎：改述查询 12/12 top1、注入预算、自动沉淀/回滚全链路、生产库证据（脱敏）。
@@ -62,7 +62,7 @@
 ```powershell
 git clone https://github.com/myu28599-source/dsh-evolve-ultimate.git
 cd dsh-evolve-ultimate
-npm test        # 239 项测试；install 只需要可选依赖 @node-rs/jieba
+npm test        # 245 项测试；install 只需要可选依赖 @node-rs/jieba
 ```
 
 > 上面三条**不需要模型凭据、不需要联网**。然后在 DSH：**Plugins → Add plugin → 选择 `dsh-evolve-ultimate` 目录**，重启一次 DSH 即可；默认配置可用，`cordis.patch.yml` 里的键都是可选项。
@@ -100,7 +100,7 @@ npm test        # 239 项测试；install 只需要可选依赖 @node-rs/jieba
 - **🚦 分级门禁**——控制面引用 / 指令劫持 / 凭据泄漏 / 内联远程执行，写入前扫描命中即拦；高危变更永远人工确认。
 - **⏰ 双保险兜底**——会话结束立即复盘；另有独立的 45 分钟低频调度器扫未复盘会话（支持从 `sessionQuery` 回填历史轨迹）、积压提案、记忆衰减、技能体检，队列落盘、幂等、可暂停。
 - **🖥️ 图形面板**——**设置 → Evolve** 一块面板管完队列、技能、记忆、同步冲突、审计日志、参数；保存写回 `cordis.patch.yml` 并自动重启一次。
-- **📊 可复现验证**——239 项测试（`npm test`）+ 真实 Electron 宿主运行时的安装产物链路（`spike/verify-installed-host.mjs`）。
+- **📊 可复现验证**——245 项测试（`npm test`）+ 真实 Electron 宿主运行时的安装产物链路（`spike/verify-installed-host.mjs`）。
 
 ## 🩺 技能审计、硬退役与会话页待批收件箱（v0.4.0 新增）
 
