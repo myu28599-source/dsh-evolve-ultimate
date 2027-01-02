@@ -4,6 +4,7 @@ import { makeDb, makeTokenizer, makeConfig, ROOT, OTHER_ROOT } from '../helpers.
 import {
   auditSkills,
   currentVersion,
+  findSimilarSkill,
   getSkill,
   listSkills,
   pinSkill,
@@ -154,6 +155,24 @@ test('skills: stats group by status', () => {
   const stats = skillStats(db, project.id);
   assert.equal(stats.byStatus.active, 1);
   assert.equal(stats.versions, 1);
+  db.close();
+});
+
+test('skills: findSimilarSkill flags near-identical content across different names', () => {
+  const { db, cfg, project } = setup();
+  saveSkill(db, cfg, {
+    name: 'deploy-flow',
+    description: 'Deploy flow',
+    whenToUse: 'When deploying',
+    content: '# Deploy\n1. Build the package\n2. Upload to the server\n3. Verify the health check',
+    projectId: project.id,
+    actor: 'user',
+    now: 1,
+  });
+  const similar = findSimilarSkill(db, '# Deploy\n1. Build the package\n2. Upload to the server\n3. Verify the health check\n4. Extra unrelated line', { projectId: project.id });
+  assert.equal(similar?.name, 'deploy-flow');
+  const distinct = findSimilarSkill(db, '# Unrelated\n1. Do something else entirely\n2. And another different step\n3. Third unrelated line', { projectId: project.id });
+  assert.equal(distinct, null);
   db.close();
 });
 

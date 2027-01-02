@@ -294,6 +294,22 @@ export function lineJaccard(a, b) {
 }
 
 /**
+ * Whether an existing live skill already carries near-identical content.
+ * Used to stop the deposit pipeline from stacking a second copy of a skill
+ * that differs only in name or phrasing.
+ */
+export function findSimilarSkill(db, content, { projectId = null, threshold = 0.7 } = {}) {
+  const lines = lineSetOf(content);
+  if (lines.size < 3) return null;
+  const rows = listSkills(db, projectId, { limit: 200 });
+  for (const row of rows) {
+    const version = currentVersion(db, row);
+    if (lineJaccard(lines, lineSetOf(version?.content ?? '')) >= threshold) return row;
+  }
+  return null;
+}
+
+/**
  * Static health checks (no model call): redundant steps, over-narrow
  * applicability, poor success rate, long disuse and cross-skill content
  * overlap. Every finding carries a 0-100 health score. Patrol turns

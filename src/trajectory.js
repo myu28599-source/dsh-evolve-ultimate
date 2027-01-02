@@ -32,6 +32,10 @@ const TARGET_KEYS = [
 
 const SECRET_KEY_RE = /(token|secret|password|apikey|api_key|credential|auth)/i;
 
+/** Question-shaped prompts are one-off asks, not repeatable workflows. */
+const QUESTION_LIKE_RE =
+  /(?:[?？]$|(?:吗|呢|么)[。！!\s]*$|还是|更好|好不好|行不行|是不是|能不能|要不要|有没有|可不可以|值不值得|是否|哪个|哪款|哪种|哪些|什么|怎么|如何|为什么|为啥|\b(?:which|should\s+i|is\s+it\s+better|would\s+you\s+recommend|do\s+you\s+think)\b)/i;
+
 /** Extract a safe, concise target label from raw tool arguments JSON. */
 export function summarizeToolArgs(name, rawArgs) {
   if (!rawArgs) return '';
@@ -443,7 +447,10 @@ export function mineTrajectoryPatterns(db, { projectId, minRepeat = 2, limit = 6
   for (const g of groups.values()) {
     const avgTools = g.totalTools / g.count;
     const avgDurationMs = g.totalDurationMs / g.count;
-    const qualifies = g.count >= minRepeat || (g.positiveCount >= 1 && avgTools >= 3);
+    // Repetition is the evidence: a workflow seen once, however positively
+    // rated, is a one-off trace, not a reusable skill. Positive feedback only
+    // boosts the score, never substitutes for a second occurrence.
+    const qualifies = g.count >= minRepeat;
     if (!qualifies) continue;
 
     // Pick the best representative trace (prefer positive feedback + prompt present).
@@ -454,6 +461,9 @@ export function mineTrajectoryPatterns(db, { projectId, minRepeat = 2, limit = 6
       return (b.prompt_preview?.length ?? 0) - (a.prompt_preview?.length ?? 0);
     })[0];
 
+    // A trace dump of bare tool names is not a procedure. Require concrete
+    // steps (name: target) before the pattern earns a skill draft, and drop
+    // question-shaped prompts: those are one-off asks, not workflows.
     let steps = [];
     try {
       const seq = JSON.parse(rep.tool_seq_json);
@@ -464,6 +474,9 @@ export function mineTrajectoryPatterns(db, { projectId, minRepeat = 2, limit = 6
     } catch {
       steps = g.toolSig.split('->');
     }
+    const withTarget = steps.filter((step) => step.includes(': ')).length;
+    if (withTarget < 2) continue;
+    if (QUESTION_LIKE_RE.test(String(rep.prompt_preview ?? ''))) continue;
     const score = g.count * 1.5 + g.positiveCount * 2 + Math.min(2, avgTools / 4) + Math.min(1, avgDurationMs / 15000);
     candidates.push({
       toolSig: g.toolSig,

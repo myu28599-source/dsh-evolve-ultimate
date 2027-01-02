@@ -14,7 +14,7 @@
 import { createProposal } from './proposal.js';
 import { proposeNativeSkillReviews, proposeSkillUpdates } from './skill-audit.js';
 import { consumeSignal, hotSignals } from './signals.js';
-import { auditSkills, getSkill, SKILL_NAME_RE } from './skills.js';
+import { auditSkills, findSimilarSkill, getSkill, SKILL_NAME_RE } from './skills.js';
 import { lifecyclePass, listMemories, markConflict, similarity } from './memory.js';
 import { backfillVolatileTags, dueVolatileMemories, readVolatility } from './volatility.js';
 import { pruneLedger } from './ledger.js';
@@ -164,11 +164,18 @@ function skillDraft(sample, auxDraft = null, observedSteps = null, meta = {}) {
       '',
       '> Draft synthesised by dsh-evolve-ultimate (auxModel) from a repeated request. Review before pinning.',
     ].join('\n');
-    return { name, description, whenToUse, content, mode: 'aux' };
+    return { name, description, whenToUse, content, mode: 'aux', hasRealSteps: true };
   }
   const description = String(sample ?? 'repeated task').slice(0, 120);
   const whenToUse = `Repeat of an earlier request: ${description}`.slice(0, 200);
   const hasObserved = Array.isArray(observedSteps) && observedSteps.length >= 2;
+  // A draft without real, observed steps is a placeholder: the model cannot
+   // follow "fill in after review" steps, so depositing it only adds noise to
+   // the catalog. Only trajectory-backed or aux-synthesised drafts carry
+   // enough content to earn a skill proposal.
+  if (!hasObserved) {
+    return { name, description, whenToUse, content: '', mode: 'deterministic', hasRealSteps: false };
+  }
   const stepsLines = hasObserved
     ? observedSteps.map((step, index) => `${index + 1}. ${step}`)
     : [
@@ -185,12 +192,12 @@ function skillDraft(sample, auxDraft = null, observedSteps = null, meta = {}) {
     '## When to use',
     whenToUse,
     '',
-    '## Steps',
-    ...stepsLines,
-    '',
-    footer,
-  ].join('\n');
-  return { name, description, whenToUse, content, mode: hasObserved ? 'trajectory' : 'deterministic' };
+      '## Steps',
+      ...stepsLines,
+      '',
+      footer,
+    ].join('\n');
+  return { name, description, whenToUse, content, mode: 'trajectory', hasRealSteps: true };
 }
 
 /**
@@ -305,9 +312,17 @@ export function reflectSession({ db, cfg, tokenizer, now = Date.now() }, { sessi
     const sample = String(signal.sample ?? signal.norm_key);
     const auxDraft = overrides?.skills?.get(signal.norm_key) ?? null;
     const draft = skillDraft(sample, auxDraft);
+    if (!draft.hasRealSteps) {
+      if (signal.id) consumeSignal(db, signal.id, FILTERED_CONSUMED_BY);
+      continue;
+    }
     const existing = getSkill(db, draft.name);
     if (existing && existing.status !== 'tombstone') continue;
     if (hasOpenProposal(db, 'skill_create', draft.name)) continue;
+    if (findSimilarSkill(db, draft.content, { projectId })) {
+      if (signal.id) consumeSignal(db, signal.id, DEDUPE_CONSUMED_BY);
+      continue;
+    }
     const created = createProposal(
       db,
       cfg,
@@ -376,9 +391,14 @@ export function reflectSession({ db, cfg, tokenizer, now = Date.now() }, { sessi
   for (const pattern of trajPatterns) {
     const auxDraft = overrides?.trajectorySkills?.get(pattern.toolSig) ?? null;
     const draft = skillDraft(pattern.samplePrompt, auxDraft, pattern.steps, { count: pattern.count, toolSig: pattern.toolSig });
+    if (!draft.hasRealSteps) continue;
     const existing = getSkill(db, draft.name);
     if (existing && existing.status !== 'tombstone') continue;
     if (hasOpenProposal(db, 'skill_create', draft.name)) continue;
+    if (findSimilarSkill(db, draft.content, { projectId })) {
+      distilledPatternSigs.add(pattern.toolSig);
+      continue;
+    }
     const created = createProposal(
       db,
       cfg,
@@ -595,6 +615,44 @@ export function proposeVolatileReviews({ db, cfg, now = Date.now() }, { projectI
 export function proposeSkillReviews({ db, cfg, now = Date.now() }, { projectId = null, skipSkills = new Set() } = {}) {
   const findings = auditSkills(db, cfg, { projectId, now });
   const proposals = [];
+  // skills.maxActive: when the live catalog is over the cap, the longest-unused
+  // skills beyond the cap are proposed for stale so the deposit pipeline cannot
+  // accumulate unbounded noise. Pinned skills are never touched.
+  const maxActive = Math.trunc(Number(cfg.skills?.maxActive) || 200);
+  if (maxActive > 0) {
+    const live = db.all(
+      `SELECT * FROM skill
+        WHERE status IN ('active','stale')
+          AND (project_id IS NULL OR project_id = ?)
+          AND pinned = 0
+        ORDER BY last_used_at IS NULL ASC, last_used_at DESC, updated_at DESC`,
+      projectId ?? '',
+    );
+    for (const row of live.slice(maxActive)) {
+      if (skipSkills.has(row.name)) continue;
+      if (hasOpenProposal(db, 'skill_review', row.name)) continue;
+      const created = createProposal(
+        db,
+        cfg,
+        {
+          kind: 'skill_review',
+          projectId,
+          origin: 'patrol',
+          confidence: 0.55,
+          evidence: [{ quote: `over-capacity:${live.length}>${maxActive}`, skill: row.name }],
+          payload: {
+            name: row.name,
+            reasons: ['over-capacity'],
+            score: 45,
+            status: 'stale',
+            note: 'flagged by skill audit (over capacity)',
+          },
+        },
+        {},
+      );
+      if (created.ok) proposals.push({ proposalId: created.proposal.id, skill: row.name, reasons: ['over-capacity'] });
+    }
+  }
   for (const finding of findings) {
     if (finding.pinned) continue; // pinned skills are never proposed for retire/watch
     if (skipSkills.has(finding.skill)) continue; // an update draft already covers this skill
@@ -662,6 +720,10 @@ export function createHandlers({ db, cfg, tokenizer, clock = () => Date.now(), a
         ? await auxCall(aux.draftSkill, { sample, count: task.payload?.count ?? null })
         : null;
       const draft = skillDraft(sample, auxRes?.ok ? auxRes.draft : null);
+      if (!draft.hasRealSteps) {
+        if (task.payload?.signalId) consumeSignal(db, task.payload.signalId, FILTERED_CONSUMED_BY);
+        return { ok: true, result: { skipped: 'no-real-steps' } };
+      }
       const existing = getSkill(db, draft.name);
       if (existing && existing.status !== 'tombstone') {
         if (task.payload?.signalId) consumeSignal(db, task.payload.signalId, `existing:${existing.id}`);
@@ -669,6 +731,10 @@ export function createHandlers({ db, cfg, tokenizer, clock = () => Date.now(), a
       }
       if (hasOpenProposal(db, 'skill_create', draft.name)) {
         return { ok: true, result: { skipped: 'open-proposal' } };
+      }
+      if (findSimilarSkill(db, draft.content, { projectId: task.project_id ?? null })) {
+        if (task.payload?.signalId) consumeSignal(db, task.payload.signalId, DEDUPE_CONSUMED_BY);
+        return { ok: true, result: { skipped: 'duplicate-content' } };
       }
       const created = createProposal(
         db,

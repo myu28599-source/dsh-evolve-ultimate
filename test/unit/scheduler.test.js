@@ -20,6 +20,7 @@ import {
   setPaused,
 } from '../../src/scheduler.js';
 import { createHandlers, noteTurn, proposeMerges, proposeSkillReviews, reflectSession, reflectSessionWithAux } from '../../src/reflect.js';
+import { createTrajectoryTracker } from '../../src/trajectory.js';
 
 const setup = (overrides = {}) => {
   const db = makeDb();
@@ -345,23 +346,53 @@ test('reflect: repeated errors become one audited pitfall proposal', () => {
   assert.equal(db.get('SELECT COUNT(*) AS n FROM memory').n, 1);
 });
 
-test('reflect: repeated demand raises one skill draft and dedupes on re-scan', () => {
+test('reflect: a bare repeated demand without real steps is filtered, not deposited', () => {
   const { db, cfg, tokenizer, project } = setup();
   noteTurn(db, { sessionId: 's1', projectId: project.id, turns: 1, now: 10 });
   for (let i = 0; i < 3; i += 1) {
     bumpSignal(db, cfg, { projectId: project.id, sessionId: 's1', kind: 'demand', key: 'build-run', sample: '再帮我跑一次构建并检查产物', at: 10 + i });
   }
   const outcome = reflectSession({ db, cfg, tokenizer, now: 20 }, { sessionId: 's1' });
+  // No trajectory steps and no aux draft: the placeholder draft must not be
+  // deposited, and the demand signal is consumed as filtered.
+  assert.equal(outcome.proposals.length, 0);
+  assert.equal(db.get("SELECT COUNT(*) AS n FROM proposal WHERE kind = 'skill_create'").n, 0);
+  assert.equal(hotSignals(db, { projectId: project.id, kind: 'demand', minCount: 3 }).length, 0);
+  // The scheduler's skill_candidate handler also refuses the placeholder.
+  const handlers = createHandlers({ db, cfg, tokenizer, clock: () => 30 });
+  return handlers.skill_candidate({ kind: 'skill_candidate', project_id: project.id, payload: { sample: '再帮我跑一次构建并检查产物' } }, { now: 30 }).then((result) => {
+    assert.equal(result.ok, true);
+    assert.equal(result.result.skipped, 'no-real-steps');
+    assert.equal(db.get("SELECT COUNT(*) AS n FROM proposal WHERE kind = 'skill_create'").n, 0);
+  });
+});
+
+test('reflect: a trajectory-backed repeated workflow raises one skill draft and dedupes on re-scan', () => {
+  const { db, cfg, tokenizer, project } = setup();
+  const tracker = createTrajectoryTracker({ db, clock: () => 1000 });
+  for (let turn = 1; turn <= 2; turn += 1) {
+    tracker.onTurnStart('s1', { turn });
+    tracker.onUserMessage('s1', { source: { kind: 'user' }, content: [{ type: 'text', text: '再帮我跑一次构建并检查产物' }] });
+    tracker.onToolCall('s1', { callId: `c1_${turn}`, name: 'bash', arguments: '{"command":"npm run build"}', at: 100 });
+    tracker.onToolResult('s1', { callId: `c1_${turn}`, name: 'bash', isError: false, at: 150 });
+    tracker.onToolCall('s1', { callId: `c2_${turn}`, name: 'read', arguments: '{"path":"dist/index.js"}', at: 200 });
+    tracker.onToolResult('s1', { callId: `c2_${turn}`, name: 'read', isError: false, at: 250 });
+    tracker.onTurnEnd('s1', { projectId: project.id, turn, reason: { kind: 'completed' }, now: 1000 + turn * 100 });
+  }
+  noteTurn(db, { sessionId: 's1', projectId: project.id, turns: 2, now: 2000 });
+  const outcome = reflectSession({ db, cfg, tokenizer, now: 2000 }, { sessionId: 's1' });
   assert.equal(outcome.proposals.length, 1);
   const proposal = db.get("SELECT * FROM proposal WHERE kind = 'skill_create'");
   assert.equal(proposal.status, 'pending');
   const payload = JSON.parse(proposal.payload_json);
   assert.match(payload.content, /When to use/);
-  // The scheduler's skill_candidate handler must not create a second copy.
+  // The scheduler's skill_candidate handler sees no observed steps for the
+  // bare demand sample, so it refuses the placeholder instead of stacking a
+  // second copy of the already-open proposal.
   const handlers = createHandlers({ db, cfg, tokenizer, clock: () => 30 });
   return handlers.skill_candidate({ kind: 'skill_candidate', project_id: project.id, payload: { sample: '再帮我跑一次构建并检查产物' } }, { now: 30 }).then((result) => {
     assert.equal(result.ok, true);
-    assert.equal(result.result.skipped, 'open-proposal');
+    assert.equal(result.result.skipped, 'no-real-steps');
     assert.equal(db.get("SELECT COUNT(*) AS n FROM proposal WHERE kind = 'skill_create'").n, 1);
   });
 });
@@ -454,4 +485,34 @@ test('reflect: proposeMerges links numeric contradictions via markConflict', () 
   const link = db.get("SELECT * FROM memory_link WHERE rel = 'contradicts'");
   assert.ok(link, 'conflicting numbers on overlapping topic must be linked');
   assert.ok([a.memory.id, b.memory.id].includes(link.from_id));
+});
+
+test('skills: autoCreate.requireApproval keeps skill_create pending even under approval mode none', () => {
+  const { db, cfg, tokenizer, project } = setup({ approval: { mode: 'none' } });
+  const tracker = createTrajectoryTracker({ db, clock: () => 1000 });
+  for (let turn = 1; turn <= 2; turn += 1) {
+    tracker.onTurnStart('s1', { turn });
+    tracker.onUserMessage('s1', { source: { kind: 'user' }, content: [{ type: 'text', text: '再帮我跑一次构建并检查产物' }] });
+    tracker.onToolCall('s1', { callId: `c1_${turn}`, name: 'bash', arguments: '{"command":"npm run build"}', at: 100 });
+    tracker.onToolResult('s1', { callId: `c1_${turn}`, name: 'bash', isError: false, at: 150 });
+    tracker.onToolCall('s1', { callId: `c2_${turn}`, name: 'read', arguments: '{"path":"dist/index.js"}', at: 200 });
+    tracker.onToolResult('s1', { callId: `c2_${turn}`, name: 'read', isError: false, at: 250 });
+    tracker.onTurnEnd('s1', { projectId: project.id, turn, reason: { kind: 'completed' }, now: 1000 + turn * 100 });
+  }
+  noteTurn(db, { sessionId: 's1', projectId: project.id, turns: 2, now: 2000 });
+  reflectSession({ db, cfg, tokenizer, now: 2000 }, { sessionId: 's1' });
+  const proposal = db.get("SELECT * FROM proposal WHERE kind = 'skill_create'");
+  assert.ok(proposal, 'a trajectory-backed workflow must still raise a draft');
+  // requireApproval overrides the auto-apply of approval mode none.
+  assert.equal(proposal.status, 'pending');
+});
+
+test('skills: maxActive proposes the longest-unused skills for stale beyond the cap', () => {
+  const { db, cfg, project } = setup({ skills: { maxActive: 1 } });
+  saveSkill(db, cfg, { name: 'recent-skill', description: 'recent', whenToUse: 'When doing recent work', content: '# Recent\n1. Step one\n2. Step two', projectId: project.id, actor: 'user', now: 2 });
+  saveSkill(db, cfg, { name: 'old-skill', description: 'old', whenToUse: 'When doing old work', content: '# Old\n1. Step one\n2. Step two', projectId: project.id, actor: 'user', now: 1 });
+  const proposals = proposeSkillReviews({ db, cfg, now: 5 }, { projectId: project.id });
+  const overCapacity = proposals.find((p) => p.reasons.includes('over-capacity'));
+  assert.ok(overCapacity, 'the skill beyond maxActive must be proposed for stale');
+  assert.equal(overCapacity.skill, 'old-skill');
 });

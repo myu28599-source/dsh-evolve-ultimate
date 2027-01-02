@@ -54,13 +54,28 @@ async function endTurn(app, sessionId = 's1', seq = 2) {
   );
 }
 
+async function runTool(app, name, args, callId, sessionId = 's1', seq = 1) {
+  await app.ctx.emit(
+    'session/event',
+    { id: sessionId, header: { cwd: ROOT } },
+    { type: 'tool/call', seq, data: { turn: seq, callId, name, arguments: args } },
+  );
+  await app.ctx.emit(
+    'session/event',
+    { id: sessionId, header: { cwd: ROOT } },
+    { type: 'tool/result', seq: seq + 1, data: { turn: seq, message: { callId, toolName: name, isError: false } } },
+  );
+}
+
 test('scenario: a repeated request grows a skill that then mounts', async () => {
   const app = boot();
   try {
     await app.start('s1');
     for (let i = 0; i < 3; i += 1) {
       await say(app, '再帮我跑一次构建并检查产物', 's1', i + 1);
-      await endTurn(app, 's1', i + 10);
+      await runTool(app, 'bash', '{"command":"npm run build"}', `tc_${i}`, 's1', i + 1);
+      await runTool(app, 'read', '{"path":"dist/index.js"}', `tr_${i}`, 's1', i + 1);
+      await endTurn(app, 's1', i + 1);
     }
     await app.tool('evolve_scheduler').execute({ action: 'run', isIdle: true }, app.exec('s1'));
 

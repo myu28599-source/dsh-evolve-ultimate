@@ -146,3 +146,52 @@ test('trajectory: replaySessionEvents backfills historical DSH events into turn_
   assert.equal(row.tool_sig, 'read->edit');
   assert.equal(row.feedback_rating, 'positive');
 });
+
+test('trajectory: a single positively-rated turn is not enough to mine a skill pattern', () => {
+  const { db, project } = setup();
+  const tracker = createTrajectoryTracker({ db, clock: () => 1000 });
+  tracker.onTurnStart('s1', { turn: 1 });
+  tracker.onUserMessage('s1', { source: { kind: 'user' }, content: [{ type: 'text', text: 'Build the HAP package' }] });
+  tracker.onToolCall('s1', { callId: 'c1', name: 'bash', arguments: '{"command":"hvigorw assembleHap"}', at: 100 });
+  tracker.onToolResult('s1', { callId: 'c1', name: 'bash', isError: false, at: 150 });
+  tracker.onToolCall('s1', { callId: 'c2', name: 'read', arguments: '{"path":"build.gradle"}', at: 200 });
+  tracker.onToolResult('s1', { callId: 'c2', name: 'read', isError: false, at: 250 });
+  tracker.onTurnEnd('s1', { projectId: project.id, turn: 1, reason: { kind: 'completed' }, now: 300 });
+  tracker.onFeedback('s1', { rating: 'positive' });
+  // One occurrence, however positive, must not become a reusable skill.
+  const patterns = mineTrajectoryPatterns(db, { projectId: project.id, minRepeat: 2 });
+  assert.equal(patterns.length, 0);
+});
+
+test('trajectory: bare tool names without targets do not qualify as skill steps', () => {
+  const { db, project } = setup();
+  const tracker = createTrajectoryTracker({ db, clock: () => 1000 });
+  for (let turn = 1; turn <= 2; turn += 1) {
+    tracker.onTurnStart('s1', { turn });
+    tracker.onUserMessage('s1', { source: { kind: 'user' }, content: [{ type: 'text', text: 'Run the pipeline' }] });
+    tracker.onToolCall('s1', { callId: `c1_${turn}`, name: 'run_code', arguments: '{}', at: 100 });
+    tracker.onToolResult('s1', { callId: `c1_${turn}`, name: 'run_code', isError: false, at: 150 });
+    tracker.onToolCall('s1', { callId: `c2_${turn}`, name: 'tool', arguments: '{}', at: 200 });
+    tracker.onToolResult('s1', { callId: `c2_${turn}`, name: 'tool', isError: false, at: 250 });
+    tracker.onTurnEnd('s1', { projectId: project.id, turn, reason: { kind: 'completed' }, now: 1000 + turn * 100 });
+  }
+  // Repeated, but the steps carry no targets: a trace dump, not a procedure.
+  const patterns = mineTrajectoryPatterns(db, { projectId: project.id, minRepeat: 2 });
+  assert.equal(patterns.length, 0);
+});
+
+test('trajectory: question-shaped prompts are not mined as workflows', () => {
+  const { db, project } = setup();
+  const tracker = createTrajectoryTracker({ db, clock: () => 1000 });
+  for (let turn = 1; turn <= 2; turn += 1) {
+    tracker.onTurnStart('s1', { turn });
+    tracker.onUserMessage('s1', { source: { kind: 'user' }, content: [{ type: 'text', text: '哪个模型更适合写代码？' }] });
+    tracker.onToolCall('s1', { callId: `c1_${turn}`, name: 'bash', arguments: '{"command":"echo hi"}', at: 100 });
+    tracker.onToolResult('s1', { callId: `c1_${turn}`, name: 'bash', isError: false, at: 150 });
+    tracker.onToolCall('s1', { callId: `c2_${turn}`, name: 'read', arguments: '{"path":"a.txt"}', at: 200 });
+    tracker.onToolResult('s1', { callId: `c2_${turn}`, name: 'read', isError: false, at: 250 });
+    tracker.onTurnEnd('s1', { projectId: project.id, turn, reason: { kind: 'completed' }, now: 1000 + turn * 100 });
+  }
+  const patterns = mineTrajectoryPatterns(db, { projectId: project.id, minRepeat: 2 });
+  assert.equal(patterns.length, 0);
+});

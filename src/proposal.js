@@ -130,7 +130,13 @@ export function createProposal(db, cfg, input, deps = {}) {
   }
 
   const risk = normalizeRisk(input.risk, kind);
-  const path = approvalPath(cfg, risk);
+  let path = approvalPath(cfg, risk);
+  // skills.autoCreate.requireApproval is a deliberate conservative override:
+  // even when the approval mode would auto-apply a medium-risk proposal, an
+  // auto-deposited skill must wait for a human confirmation by default.
+  if (kind === 'skill_create' && cfg?.skills?.autoCreate?.requireApproval === true) {
+    path = 'ask';
+  }
   const id = newId('prp', now);
   const status = path === 'auto' ? 'approved' : 'pending';
 

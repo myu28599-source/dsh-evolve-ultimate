@@ -207,6 +207,26 @@ test('plugin: repeated requests grow a skill draft through the scheduler run', a
       await app.ctx.emit(
         'session/event',
         { id: 's1', header: { cwd: ROOT } },
+        { type: 'tool/call', seq: 100 + i, data: { turn: i + 1, callId: `tc_${i}`, name: 'bash', arguments: '{"command":"npm run build"}' } },
+      );
+      await app.ctx.emit(
+        'session/event',
+        { id: 's1', header: { cwd: ROOT } },
+        { type: 'tool/result', seq: 110 + i, data: { turn: i + 1, message: { callId: `tc_${i}`, toolName: 'bash', isError: false } } },
+      );
+      await app.ctx.emit(
+        'session/event',
+        { id: 's1', header: { cwd: ROOT } },
+        { type: 'tool/call', seq: 120 + i, data: { turn: i + 1, callId: `tr_${i}`, name: 'read', arguments: '{"path":"dist/index.js"}' } },
+      );
+      await app.ctx.emit(
+        'session/event',
+        { id: 's1', header: { cwd: ROOT } },
+        { type: 'tool/result', seq: 130 + i, data: { turn: i + 1, message: { callId: `tr_${i}`, toolName: 'read', isError: false } } },
+      );
+      await app.ctx.emit(
+        'session/event',
+        { id: 's1', header: { cwd: ROOT } },
         { type: 'turn/end', seq: 10 + i, data: { turn: i + 1, reason: { kind: 'completed' } } },
       );
     }
