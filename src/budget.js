@@ -1,12 +1,20 @@
 /**
- * Injection budget: character-count packing with three degradation tiers.
+ * Injection budget: character-count packing.
  *
  * The rendered block is deliberately stable — same items, same order, same
  * text for the same content hashes — so it does not invalidate the provider's
  * prompt cache every step.
+ *
+ * Degradation policy: a memory the model can read to the end is worth more
+ * than five memories cut at the first line. So the ladder prefers *keeping
+ * whole entries* and *dropping whole low-priority entries* over shredding
+ * every body into fragments. Only the single entry that is forced to give
+ * up its budget share is truncated.
  */
 
 const ELLIPSIS = '…';
+/** Below this many characters an entry cannot be rendered at all. */
+const MIN_USABLE_BODY = 120;
 
 function renderEntry(entry, bodyLimit) {
   const body = bodyLimit == null ? entry.body : truncate(entry.body, bodyLimit);
@@ -34,7 +42,7 @@ function measure(entries, bodyLimit) {
  * @returns {{text:string, items:object[], chars:number, tier:number, dropped:number, truncated:boolean}}
  */
 export function packInjection(candidates, cfg) {
-  const { budgetChars, hardCapChars, maxItems, tiers } = cfg.inject;
+  const { budgetChars, hardCapChars, maxItems } = cfg.inject;
   const entries = [...candidates]
     .sort((a, b) => {
       if (Boolean(b.pinned) !== Boolean(a.pinned)) return a.pinned ? -1 : 1;
@@ -67,26 +75,46 @@ export function packInjection(candidates, cfg) {
     };
   }
 
-  const ratio = Math.min(1, full / Math.max(1, budgetChars));
-  const ladder = [...tiers].sort((a, b) => a.at - b.at);
-  let tierIndex = ladder.findIndex((tier) => ratio <= tier.at);
-  if (tierIndex < 0) tierIndex = ladder.length - 1;
-  const tier = ladder[tierIndex] ?? { at: 1, keep: 0.15 };
-
-  let kept = entries.map((entry) => ({ ...entry, bodyLimit: Math.max(24, Math.floor(entry.body.length * tier.keep)) }));
-  let chars = measureWithLimits(kept);
-
+  // Greedy: take whole entries in priority order until the budget is used up.
+  // The entry that cannot be taken whole is truncated to the remaining room
+  // and nothing after it is kept — a fully readable memory beats five stubs.
+  const kept = [];
+  let chars = 0;
+  let truncated = false;
   let dropped = 0;
-  while (chars > hardCapChars && kept.length > 1) {
-    kept = kept.slice(0, -1);
-    dropped += 1;
-    chars = measureWithLimits(kept);
-  }
-  if (chars > hardCapChars && kept.length === 1) {
-    const overflow = chars - hardCapChars;
-    const current = kept[0].bodyLimit ?? kept[0].body.length;
-    kept[0] = { ...kept[0], bodyLimit: Math.max(12, current - overflow - 2) };
-    chars = measureWithLimits(kept);
+
+  for (const entry of entries) {
+    const next = chars + (kept.length > 0 ? 1 : 0) + measure([entry], null);
+    if (next <= budgetChars) {
+      kept.push({ ...entry, bodyLimit: null });
+      chars = next;
+      continue;
+    }
+    if (kept.length === 0) {
+      // Even the single best entry does not fit: truncate it to the hard cap
+      // rather than rendering something unreadable, and stop.
+      const prefix = renderEntry({ ...entry, body: '' }, null).length;
+      const room = Math.max(MIN_USABLE_BODY, hardCapChars - prefix);
+      const limit = Math.max(MIN_USABLE_BODY, Math.min(room, entry.body.length));
+      kept.push({ ...entry, bodyLimit: limit });
+      truncated = true;
+      chars = measure(kept, kept[0].bodyLimit);
+      dropped += entries.length - kept.length;
+      break;
+    }
+    const prefix = chars + 1;
+    const room = budgetChars - prefix;
+    if (room < MIN_USABLE_BODY) {
+      // Not enough room left to keep this entry readable at all: drop it.
+      dropped += 1;
+      continue;
+    }
+    const limit = Math.max(MIN_USABLE_BODY, Math.min(room, entry.body.length));
+    kept.push({ ...entry, bodyLimit: limit });
+    truncated = true;
+    chars = measure(kept, kept[kept.length - 1].bodyLimit);
+    dropped += entries.length - kept.length;
+    break;
   }
 
   const text = kept.map((entry) => renderEntry(entry, entry.bodyLimit)).join('\n');
@@ -94,13 +122,8 @@ export function packInjection(candidates, cfg) {
     text,
     items: kept.map(({ bodyLimit, ...rest }) => ({ ...rest, truncated: bodyLimit != null && bodyLimit < rest.body.length })),
     chars: text.length,
-    tier: tierIndex,
+    tier: truncated ? 2 : 1,
     dropped,
-    truncated: true,
+    truncated,
   };
-}
-
-function measureWithLimits(entries) {
-  if (entries.length === 0) return 0;
-  return entries.map((entry) => renderEntry(entry, entry.bodyLimit)).join('\n').length;
 }

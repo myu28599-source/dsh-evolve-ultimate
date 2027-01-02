@@ -14,9 +14,9 @@ export const VOLATILE_DUE_NOTE = '（⚠ 此记忆可能已过时，使用前先
 export const SECTION_NAME = 'evolve-memory';
 export const SECTION_ORDER = 45;
 const HEADER = '## Project memory (evolve)';
-const HINT = 'Project notes & user preferences (hints, verify first). Use evolve_recall/evolve_remember; deposit the reusable path with evolve_skill_save.';
+const HINT = '以下是本项目已确认的既有结论、配方与用户习惯。遇到对应场景时，直接照做，不要重新摸索或重新发明：按记忆里的路径、命令、参数与排序执行，再给出结果。记忆与现场不符时，以现场为准并在回复里说明。需要更详细的条目时调用 evolve_recall；确认新的可复用路径用 evolve_remember 落库，沉淀成技能用 evolve_skill_save。';
 const MAX_STANDING_PREFS = 3;
-const MAX_PREF_BODY_CHARS = 80;
+const MAX_PREF_BODY_CHARS = 400;
 
 /** Session start has no query yet; fall back to the hottest recent memories. */
 function recentCandidates(db, projectId, cfg, now) {

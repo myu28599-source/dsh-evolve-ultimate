@@ -29,8 +29,8 @@ export const DEFAULT_CONFIG = {
     vector: { enabled: false },
   },
   inject: {
-    budgetChars: 1200,
-    hardCapChars: 2400,
+    budgetChars: 3000,
+    hardCapChars: 6000,
     maxItems: 8,
     tiers: [
       { at: 0.7, keep: 0.6 },
@@ -299,8 +299,8 @@ export function normalizeConfig(raw = {}) {
   cfg.recall.bm25Pool = Math.trunc(clampPositive(cfg.recall.bm25Pool, 40));
   cfg.recall.bigramPool = Math.trunc(clampPositive(cfg.recall.bigramPool, 40));
   cfg.recall.rrfK = clampPositive(cfg.recall.rrfK, 60);
-  cfg.inject.budgetChars = Math.trunc(clampPositive(cfg.inject.budgetChars, 1200));
-  cfg.inject.hardCapChars = Math.trunc(clampPositive(cfg.inject.hardCapChars, 2400));
+  cfg.inject.budgetChars = Math.trunc(clampPositive(cfg.inject.budgetChars, 3000));
+  cfg.inject.hardCapChars = Math.trunc(clampPositive(cfg.inject.hardCapChars, 6000));
   if (cfg.inject.hardCapChars < cfg.inject.budgetChars) cfg.inject.hardCapChars = cfg.inject.budgetChars;
   cfg.inject.maxItems = Math.trunc(clampPositive(cfg.inject.maxItems, 8));
   cfg.auxModel.maxCandidates = Math.min(120, Math.trunc(clampPositive(cfg.auxModel.maxCandidates, 60)));

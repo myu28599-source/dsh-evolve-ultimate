@@ -88,7 +88,7 @@ test('plugin: a memory written in one session is injected into the next session'
     assert.match(text, /构建产物目录固定在 dist/);
     assert.match(text, /Project memory/);
     // The hint must nudge the model to deposit successful paths as skills.
-    assert.match(text, /deposit the reusable path with evolve_skill_save/);
+    assert.match(text, /沉淀成技能用 evolve_skill_save/);
   } finally {
     await app.close();
   }

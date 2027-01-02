@@ -288,6 +288,25 @@ test('budget: maxItems and pinned priority are honoured', () => {
   assert.equal(packed.items[1].id, 'high');
 });
 
+test('budget: overflow keeps whole entries instead of shredding every body', () => {
+  const cfg = makeConfig({ inject: { budgetChars: 400, hardCapChars: 600, maxItems: 3 } });
+  const candidates = [
+    { id: 'top', title: '高优先', body: '完整的操作步骤：先做 A，再做 B，最后做 C。', kind: 'procedure', score: 1 },
+    { id: 'mid', title: '中优先', body: '中等的正文内容，可以完整读到底。', kind: 'fact', score: 0.8 },
+    { id: 'low', title: '低优先', body: '很长的低价值正文，会被整条丢弃而不是截断。'.repeat(30), kind: 'fact', score: 0.3 },
+  ];
+  const packed = packInjection(candidates, cfg);
+  assert.equal(packed.chars <= 600, true, `chars ${packed.chars}`);
+  assert.ok(packed.items.some((item) => item.id === 'top' && item.truncated === false), 'top entry must be kept whole');
+  assert.ok(packed.items.some((item) => item.id === 'mid' && item.truncated === false), 'mid entry must be kept whole');
+  // The entry that cannot be taken whole is the only one truncated; the
+  // higher-priority entries are not shredded alongside it.
+  const low = packed.items.find((item) => item.id === 'low');
+  assert.ok(low, 'low entry is still rendered, but truncated');
+  assert.equal(low.truncated, true);
+  assert.match(packed.text, /先做 A，再做 B，最后做 C/);
+});
+
 test('budget: empty input renders nothing', () => {
   const packed = packInjection([], makeConfig());
   assert.equal(packed.text, '');

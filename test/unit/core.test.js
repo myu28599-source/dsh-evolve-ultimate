@@ -9,8 +9,8 @@ test('config: defaults are stable and independent between normalisations', () =>
   const b = normalizeConfig({});
   a.inject.tiers.push({ at: 2, keep: 0 });
   assert.equal(b.inject.tiers.length, 3);
-  assert.equal(a.inject.budgetChars, 1200);
-  assert.equal(a.inject.hardCapChars, 2400);
+  assert.equal(a.inject.budgetChars, 3000);
+  assert.equal(a.inject.hardCapChars, 6000);
   assert.equal(a.approval.lowRiskAuto, false);
   assert.equal(a.approval.highRisk, 'always-ask');
 });
