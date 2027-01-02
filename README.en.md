@@ -14,7 +14,7 @@
 
 > **Current version `2.4.0`** · compatible with `>= 0.2.1-rc.2 < 0.5.0` (verified on DSH `0.2.2-rc.5` and `0.4.0-rc.2`). Includes v2.1.0 (host-theme settings, 3 aux model modes, mobile layout, draggable dock ball), v2.2.0 (3-tab UI, one-click autonomy bar, archived memory single/batch purge, autonomous preference evolution within lean injection budget, hot-reload HTTP 404 fix, collapsible DSH native skills), and v2.3.0 (DSH 0.4.x compatibility, skill delete button on the skills card via high-risk proposal with audit and rollback, recommended terminal-command install, approval tiering and quality gates, project-scoped memory ops, popup-only approval dock, aux fail-safe fallback, lifecycle preference/pinned protection, exact proposal dedupe), v2.4.0 (injection budget fix: when the budget is tight, keep whole memories and drop low-priority entries whole instead of shredding every body into fragments; injection budget 1200→3000 chars, hard cap 2400→6000; the injection prompt is now a direct instruction to follow the memory instead of a "verify first" hint; preference body cap 80→400 chars).
 > **Agnes direct by default.** Distillation and rerank samples go to `https://apihub.agnes-ai.com/v1` (model `agnes-3.0-flash`) once you enter an Agnes API key in the settings page; with no key configured nothing is sent anywhere and reranking falls back to deterministic RRF. Switch to host mode (`auxModel.mode: 'host'`) for zero outbound (the host's current main model), or to custom mode for an endpoint of your own — these are the only outbound paths (`src/aux-openai.js`).
-> **247-test suite**: 247 pass / 0 fail (1 optional `@node-rs/jieba` test skipped when jieba is absent).
+> **254-test suite**: 254 pass / 0 fail (1 optional `@node-rs/jieba` test skipped when jieba is absent).
 
 📖 **[Full design note](docs/ARCHITECTURE.md)** — data model, event hooks, configuration table, degradation matrix and implementation status.
 🧪 **[Efficacy test](docs/EFFICACY.md)** — real-engine test, no stubs: paraphrased queries 12/12 top-1, injection budget, auto-deposition/rollback end to end, production-DB evidence (sanitized).
@@ -82,7 +82,7 @@ Restart DSH and open **Settings → Evolve**. Defaults work; every key in `cordi
 ```bash
 git clone https://github.com/myu28599-source/dsh-evolve-ultimate.git
 cd dsh-evolve-ultimate
-npm test        # 247-test suite; npm install only needs optional @node-rs/jieba
+npm test        # 254-test suite; npm install only needs optional @node-rs/jieba
 ```
 
 > No model credentials and no network needed for these commands. Then in DSH: **Plugins → Add plugin → select the `dsh-evolve-ultimate` directory**, restart once.
@@ -112,7 +112,7 @@ npm test        # 247-test suite; npm install only needs optional @node-rs/jieba
 - **🚦 Tiered gates** — control-plane references, prompt hijacking, credential leakage and inline remote execution are scanned before writes; high-risk changes always ask.
 - **⏰ Two safety nets** — session-end reflection plus a 45-minute scheduler with a persistent, idempotent, pausable queue.
 - **🖥️ One graphical panel** — Settings → Evolve handles queue, skills, memories, sync conflicts, audit logs and parameters; saving writes back to `cordis.patch.yml` and restarts once.
-- **📊 Reproducible** — 247-test suite plus an end-to-end check against installed artifacts in a real Electron host (`spike/verify-installed-host.mjs`).
+- **📊 Reproducible** — 254-test suite plus an end-to-end check against installed artifacts in a real Electron host (`spike/verify-installed-host.mjs`).
 
 ## 🩺 Skill audit, hard retirement and the conversation approval inbox (new in v0.4.0)
 
